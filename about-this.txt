@@ -1,0 +1,23 @@
+maidit-k v1.0.0
+by kioesac
+
+Hi, I'm kioesac. maidit-k is my personal take on the original Majdata
+v4.3.1. I made it for my own preferences, settings, and the little changes
+I wanted while working on charts, including mine notes and a clearer
+slide chain preview.
+
+Free to use. I hope you enjoy it too!
+
+Credits and thanks:
+  Majdata - LingFeng-bbben and contributors
+  The original editor and viewer this project is based on.
+  https://github.com/LingFeng-bbben/MajdataEdit
+  https://github.com/LingFeng-bbben/MajdataView
+
+  Web Mai Chart X - Susuy0725 and contributors
+  Reference for mine note syntax, mine artwork, and the preview style.
+  https://github.com/Susuy0725/web-mai-chart-x
+
+Please keep the included credits and licenses when sharing this project.
+
+- kioesac

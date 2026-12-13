@@ -1,0 +1,26 @@
+maidit-k v1.0.0 - PREVIEW BAR
+
+The audio waveform is now muted gray, matching the reference screenshot's
+#888888 color at approximately 32% opacity. Note markers keep their own
+colors, including gray mine markers.
+
+Each slide-chain segment now has its own dotted duration span, on the
+row for that segment's starting button. The spans show when each segment
+starts and ends during playback.
+
+Examples:
+  (170){8}7^6s2^3[8:3],
+    Three spans on rows 7, 6, and 2. The shared duration is divided using
+    the supplied viewer's path weights, so the middle segment is longer.
+
+  (120){8}1-3[8:1]-7[120#1.25],
+    Two spans on rows 1 and 3, lasting 0.25 seconds and 1.25 seconds.
+
+The same breakdown applies to mine chains. Both m[...] and [...]m
+remain accepted, and mine head/path flags remain independent.
+
+This update changes the preview drawing only. Chart timing, audio,
+note judgment/counting, mine hit effects, and slide tracing are retained.
+
+Keep MajdataPreview.dll beside maidit-k.exe, and keep the included
+MajdataEdit.deps.json with it; the editor needs both to load the update.

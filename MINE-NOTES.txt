@@ -1,0 +1,44 @@
+maidit-k v1.0.0 - MINE NOTES
+
+Start maidit-k.exe in this folder and use the normal chart editor.
+Add a lowercase m to a note to make it a mine.
+
+For any slide shape, put m immediately before or immediately after its
+duration brackets [...]. Both placements mark the slide path as a mine.
+This rule also applies to wifi slides, slide chains, and every supported
+duration format. A separate m on the head marks the star head as a mine.
+
+Examples:
+  1m                 Mine tap at button 1
+  1bm                Break mine tap
+  1$m                Mine star
+  1mh[4:1]           Mine hold
+  A1m                Mine touch at A1
+  Cm                 Mine touch in the center
+  Ch[4:1]m           Mine touch hold
+  1m-5[4:1]          Mine star head, normal slide path
+  1-5[4:1]m          Normal star head, mine slide path
+  1-5m[4:1]          Same mine slide path, with m before the duration
+  1m-5[4:1]m         Mine head and mine path
+  1m-3-5[2:1]m       Mine slide chain
+  1mw5[4:1]m         Mine wifi slide
+  1m/5               Mine and normal tap together
+
+The editor shows mines in gray on the waveform and sends mine flags to
+the viewer. The viewer uses mine sprites with normal visual hit effects,
+hold glow, touch effects, and slide completion judgments. Mine slide bars
+trace and disappear behind the moving star using the normal slide
+animation and smoothing setting. Answer ticks are retained; ordinary hit
+sounds are suppressed for mine parts.
+
+This Majdata version provides autoplay preview. Mine avoidance/input
+judgment is not added. The existing autoplay combo/score counting stays
+in use, including counts for mines, as in the reference's preview mode.
+
+Reference:
+  https://github.com/Susuy0725/web-mai-chart-x
+  Commit: 3abe02584637f6b40dc1df8b190df89265d65648
+
+The mine PNG assets come from that project's Default and Shared skins.
+They are supplied under its GPL-3.0 license; see LICENSE_web-mai-chart-x.
+Source and rebuild instructions are in src/README.md.

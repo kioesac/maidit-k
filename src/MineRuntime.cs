@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Mine note support for the supplied MajdataView build.
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using UnityEngine;
+
+public static class MajdataMineRuntime
+{
+    private sealed class MineState
+    {
+        public bool IsBreak;
+        public bool Completed;
+    }
+
+    private static readonly ConditionalWeakTable<NoteDrop, MineState> States =
+        new ConditionalWeakTable<NoteDrop, MineState>();
+    private static readonly Dictionary<string, Sprite> Sprites = new Dictionary<string, Sprite>();
+    private static AudioTimeProvider Clock;
+
+    private static bool Flag(object note, string name)
+    {
+        FieldInfo field = note.GetType().GetField(name);
+        return field != null && (bool)field.GetValue(note);
+    }
+
+    private static Sprite Skin(string name, bool hold = false)
+    {
+        Sprite sprite;
+        if (Sprites.TryGetValue(name, out sprite)) return sprite;
+        string path = Path.Combine(new DirectoryInfo(Application.dataPath).Parent.FullName, "Skin", name + ".png");
+        sprite = hold
+            ? SpriteLoader.LoadSpriteFromFile(path, new Vector4(0, 58, 0, 58))
+            : SpriteLoader.LoadSpriteFromFile(path);
+        sprite.name = name;
+        Sprites[name] = sprite;
+        return sprite;
+    }
+
+    private static void Register(NoteDrop drop, bool isBreak)
+    {
+        MineState state = new MineState { IsBreak = isBreak };
+        States.Remove(drop);
+        States.Add(drop, state);
+    }
+
+    public static void Configure(NoteDrop drop, object note)
+    {
+        if (!Flag(note, "isMine")) return;
+        bool brk = Flag(note, "isBreak");
+        TapDrop tap = drop as TapDrop;
+        if (tap != null)
+        {
+            bool star = Flag(note, "isForceStar");
+            Register(drop, brk);
+            Sprite sprite = Skin(star ? (brk ? "star_break_mine" : "star_mine") : (brk ? "tap_break_mine" : "tap_mine"));
+            tap.normalSpr = tap.eachSpr = tap.breakSpr = sprite;
+            tap.eachLine = tap.breakLine = Skin("Mine");
+            tap.isBreak = tap.isEX = tap.isEach = false;
+            return;
+        }
+        HoldDrop hold = drop as HoldDrop;
+        if (hold != null)
+        {
+            Register(drop, brk);
+            hold.tapSpr = hold.eachSpr = hold.breakSpr = Skin(brk ? "hold_break_mine" : "hold_mine", true);
+            hold.eachLine = hold.breakLine = Skin("Mine");
+            hold.holdEachEnd = hold.holdBreakEnd = Skin("Hold_Mine_End");
+            hold.isBreak = hold.isEX = false;
+            // Select the guide/end sprites without the normal each-note appearance.
+            hold.isEach = true;
+            return;
+        }
+        TouchDrop touch = drop as TouchDrop;
+        if (touch != null)
+        {
+            Register(drop, brk);
+            touch.fanNormalSprite = touch.fanEachSprite = Skin(brk ? "touch_break_mine" : "touch_mine");
+            touch.pointNormalSprite = touch.pointEachSprite = Skin(brk ? "touch_break_point_mine" : "touch_point_mine");
+            touch.multTouchNormalSprite = touch.multTouchEachSprite = new[] {
+                Skin(brk ? "touch_break_mine_border_2" : "touch_mine_border_2"),
+                Skin(brk ? "touch_break_mine_border_3" : "touch_mine_border_3") };
+            return;
+        }
+        TouchHoldDrop touchHold = drop as TouchHoldDrop;
+        if (touchHold != null)
+        {
+            Register(drop, brk);
+            for (int i = 0; i < 4; i++) touchHold.TouchHoldSprite[i] = Skin("touchhold_mine_" + i);
+            touchHold.TouchHoldSprite[4] = Skin("touchhold_break_mine");
+            touchHold.TouchPointSprite = touchHold.TouchPointEachSprite = Skin("touch_point_mine");
+        }
+    }
+
+    public static void ConfigureSlide(StarDrop head, NoteDrop path, object note)
+    {
+        if (Flag(note, "isMine"))
+        {
+            bool brk = Flag(note, "isBreak");
+            Register(head, brk);
+            head.tapSpr = head.eachSpr = head.breakSpr = Skin(brk ? "star_break_mine" : "star_mine");
+            head.tapSpr_Double = head.eachSpr_Double = head.breakSpr_Double =
+                Skin(brk ? "star_break_double_mine" : "star_mine_double");
+            head.eachLine = head.breakLine = Skin("Mine");
+            head.isBreak = head.isEX = head.isEach = false;
+        }
+        if (!Flag(note, "isSlideMine")) return;
+        bool slideBreak = Flag(note, "isSlideBreak");
+        Register(path, slideBreak);
+        SlideDrop slide = path as SlideDrop;
+        if (slide != null)
+        {
+            slide.spriteNormal = slide.spriteEach = slide.spriteBreak = Skin(slideBreak ? "slide_break_mine" : "slide_mine");
+            slide.star_slide.GetComponent<SpriteRenderer>().sprite = Skin(slideBreak ? "star_break_mine" : "star_mine");
+            slide.isBreak = slide.isEach = false;
+            return;
+        }
+        WifiDrop wifi = path as WifiDrop;
+        if (wifi != null)
+        {
+            wifi.normalStar = wifi.eachStar = wifi.breakStar = Skin(slideBreak ? "star_break_mine" : "star_mine");
+            for (int i = 0; i < 11; i++) wifi.normalSlide[i] = wifi.eachSlide[i] = wifi.breakSlide[i] = Skin("wifi_mine_" + i);
+            wifi.isBreak = wifi.isEach = false;
+        }
+    }
+
+    private static T Private<T>(object target, string name)
+    {
+        return (T)target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(target);
+    }
+
+    private static void PlayHit(int position, bool isBreak)
+    {
+        GameObject.Find("NoteEffects").GetComponent<NoteEffectManager>().PlayEffect(position, isBreak);
+    }
+
+    private static void PlayTouchEffect(NoteDrop drop, GameObject tapEffect, bool isFirework)
+    {
+        UnityEngine.Object.Instantiate(tapEffect, drop.transform.position, drop.transform.rotation);
+        if (!isFirework) return;
+        GameObject firework = GameObject.Find("FireworkEffect");
+        firework.GetComponent<Animator>().SetTrigger("Fire");
+        firework.transform.position = drop.transform.position;
+    }
+
+    public static void AfterStart(NoteDrop drop)
+    {
+        MineState state;
+        if (!States.TryGetValue(drop, out state)) return;
+        TapDrop tap = drop as TapDrop;
+        StarDrop star = drop as StarDrop;
+        HoldDrop hold = drop as HoldDrop;
+        GameObject line = tap != null ? tap.tapLine : star != null ? star.tapLine : hold != null ? hold.tapLine : null;
+        if (line != null) line.GetComponent<SpriteRenderer>().sprite = Skin("Mine");
+        if (hold != null) Private<SpriteRenderer>(hold, "holdEndRender").sprite = Skin("Hold_Mine_End");
+    }
+
+    private static void Count(MineState state, string normal)
+    {
+        if (state.Completed) return;
+        state.Completed = true;
+        ObjectCounter counter = GameObject.Find("ObjectCounter").GetComponent<ObjectCounter>();
+        if (state.IsBreak) counter.breakCount++;
+        else if (normal == "hold" || normal == "touchhold") counter.holdCount++;
+        else if (normal == "slide") counter.slideCount++;
+        else if (normal == "touch") counter.touchCount++;
+        else counter.tapCount++;
+    }
+
+    public static bool BeforeUpdate(NoteDrop drop)
+    {
+        MineState state;
+        if (!States.TryGetValue(drop, out state)) return false;
+        if (Clock == null) Clock = GameObject.Find("AudioTimeProvider").GetComponent<AudioTimeProvider>();
+        float elapsed = Clock.AudioTime - drop.time;
+        TapDrop tap = drop as TapDrop;
+        StarDrop star = drop as StarDrop;
+        HoldDrop hold = drop as HoldDrop;
+        if (tap != null || star != null)
+        {
+            if (elapsed <= 0) return false;
+            if (star == null || !star.isNoHead)
+            {
+                PlayHit(star == null ? tap.startPosition : star.startPosition, state.IsBreak);
+                Count(state, "tap");
+            }
+            if (star != null && !star.slide.activeSelf) star.slide.SetActive(true);
+            UnityEngine.Object.Destroy(tap != null ? tap.tapLine : star.tapLine);
+            UnityEngine.Object.Destroy(drop.gameObject);
+            return true;
+        }
+        if (hold != null)
+        {
+            if (elapsed <= hold.LastFor) return false;
+            PlayHit(hold.startPosition, state.IsBreak);
+            Count(state, "hold");
+            UnityEngine.Object.Destroy(hold.tapLine);
+            UnityEngine.Object.Destroy(hold.holdEffect);
+            UnityEngine.Object.Destroy(hold.gameObject);
+            return true;
+        }
+        TouchDrop touch = drop as TouchDrop;
+        if (touch != null)
+        {
+            if (elapsed <= 0.05f) return false;
+            // A seek can skip the brief registration window entirely.
+            if (Private<bool>(touch, "isStarted"))
+                Private<MultTouchHandler>(touch, "multTouchHandler").cancelTouch(touch);
+            PlayTouchEffect(touch, touch.tapEffect, touch.isFirework);
+            Count(state, "touch");
+            UnityEngine.Object.Destroy(touch.gameObject);
+            return true;
+        }
+        TouchHoldDrop touchHold = drop as TouchHoldDrop;
+        if (touchHold != null)
+        {
+            if (elapsed <= touchHold.LastFor) return false;
+            PlayTouchEffect(touchHold, touchHold.tapEffect, touchHold.isFirework);
+            Count(state, "touchhold");
+            UnityEngine.Object.Destroy(touchHold.holdEffect);
+            UnityEngine.Object.Destroy(touchHold.gameObject);
+            return true;
+        }
+        SlideDrop slide = drop as SlideDrop;
+        WifiDrop wifi = drop as WifiDrop;
+        NoteLongDrop longNote = drop as NoteLongDrop;
+        if (longNote != null && (slide != null || wifi != null))
+        {
+            float finish = drop.time + longNote.LastFor;
+            if (Clock.AudioTime <= finish) return false;
+            bool last = slide != null ? slide.isGroupPartEnd : wifi.isGroupPartEnd;
+            if (last) Count(state, "slide");
+            GameObject slideOk = Private<GameObject>(drop, "slideOK");
+            if (last) slideOk.SetActive(true);
+            else UnityEngine.Object.Destroy(slideOk);
+            if (slide != null) UnityEngine.Object.Destroy(slide.star_slide);
+            else foreach (GameObject movingStar in Private<GameObject[]>(wifi, "star_slide")) UnityEngine.Object.Destroy(movingStar);
+            UnityEngine.Object.Destroy(drop.gameObject);
+            return true;
+        }
+        return false;
+    }
+
+    public static bool IsMine(NoteDrop drop) { return States.TryGetValue(drop, out _); }
+
+}

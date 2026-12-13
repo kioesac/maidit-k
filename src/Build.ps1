@@ -1,0 +1,55 @@
+param(
+    [Parameter(Mandatory = $true)]
+    [string]$OriginalDirectory,
+    [string]$AppDirectory = (Split-Path -Parent $PSScriptRoot),
+    [string]$ToolsDirectory = "$env:LOCALAPPDATA\maidit-k\tools",
+    [switch]$Verify
+)
+$ErrorActionPreference = 'Stop'
+$sourceDirectory = $PSScriptRoot
+$appDirectory = (Resolve-Path -LiteralPath $AppDirectory).Path
+$OriginalDirectory = (Resolve-Path -LiteralPath $OriginalDirectory).Path
+$originalHashes = @{
+    'MajdataEdit.dll' = '29580017985FAC05FFD6B30FC530C5578BE80AE80405BBB9C3EFD9216AA66C7D'
+    'MajdataView_Data\Managed\Assembly-CSharp.dll' = '3C1969A32D7191367218D4CC20DA290EE5BEA88BFF9FA14EFBD12C544A8F4E6B'
+}
+foreach ($relative in $originalHashes.Keys) {
+    if ((Get-FileHash -LiteralPath (Join-Path $OriginalDirectory $relative) -Algorithm SHA256).Hash -ne $originalHashes[$relative]) {
+        throw "Expected the unmodified Majdata v4.3.1 assembly: $relative"
+    }
+}
+$managedDirectory = Join-Path $appDirectory 'MajdataView_Data\Managed'
+$compiler = Join-Path $ToolsDirectory 'roslyn\tasks\net472\csc.exe'
+if (!(Test-Path -LiteralPath $compiler)) {
+    throw "Unpack Microsoft.Net.Compilers.Toolset 4.8.0 from NuGet into $ToolsDirectory\roslyn first."
+}
+$runtimeDirectory = Join-Path $env:ProgramFiles 'dotnet\shared\Microsoft.NETCore.App\6.0.36'
+$referenceArguments = @(Get-ChildItem -LiteralPath $runtimeDirectory -Filter '*.dll' | Where-Object {
+    ($_.Name -like 'System*.dll' -and $_.Name -notlike '*.Native.dll') -or $_.Name -eq 'mscorlib.dll' -or $_.Name -eq 'netstandard.dll'
+} | ForEach-Object { '/reference:' + $_.FullName })
+& $compiler /nologo /target:library /nostdlib+ /optimize+ "/out:$appDirectory\MajdataPreview.dll" @referenceArguments "/reference:$appDirectory\System.Drawing.Common.dll" (Join-Path $sourceDirectory 'PreviewBar.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Preview bar compilation failed.' }
+$dependencyPath = Join-Path $appDirectory 'MajdataEdit.deps.json'
+$dependencies = Get-Content -LiteralPath $dependencyPath -Raw | ConvertFrom-Json
+$target = $dependencies.targets.PSObject.Properties[$dependencies.runtimeTarget.name].Value
+$target.'MajdataEdit/4.3.1'.dependencies | Add-Member -NotePropertyName MajdataPreview -NotePropertyValue '1.0.0' -Force
+$target | Add-Member -NotePropertyName 'MajdataPreview/1.0.0' -NotePropertyValue ([pscustomobject]@{runtime=[pscustomobject]@{'MajdataPreview.dll'=[pscustomobject]@{}}}) -Force
+$dependencies.libraries | Add-Member -NotePropertyName 'MajdataPreview/1.0.0' -NotePropertyValue ([pscustomobject]@{type='project';serviceable=$false;sha512=''}) -Force
+$dependencies | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $dependencyPath -Encoding UTF8
+
+& $compiler /nologo /target:library /optimize+ "/out:$managedDirectory\MajdataMineRuntime.dll" "/reference:$managedDirectory\Assembly-CSharp.dll" "/reference:$managedDirectory\UnityEngine.CoreModule.dll" "/reference:$managedDirectory\UnityEngine.AnimationModule.dll" "/reference:$managedDirectory\netstandard.dll" (Join-Path $sourceDirectory 'MineRuntime.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Runtime compilation failed.' }
+& $compiler /nologo /target:exe /optimize+ "/out:$sourceDirectory\PatchMajdata.exe" "/reference:$sourceDirectory\Mono.Cecil.dll" (Join-Path $sourceDirectory 'PatchMajdata.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Patcher compilation failed.' }
+& (Join-Path $sourceDirectory 'PatchMajdata.exe') $OriginalDirectory $appDirectory (Join-Path $managedDirectory 'MajdataMineRuntime.dll')
+if ($LASTEXITCODE -ne 0) { throw 'Patching failed.' }
+
+if ($Verify) {
+    & $compiler /nologo /target:exe /nostdlib+ /optimize+ "/out:$sourceDirectory\VerifyEditor.dll" @referenceArguments (Join-Path $sourceDirectory 'VerifyEditor.cs')
+    if ($LASTEXITCODE -ne 0) { throw 'Verifier compilation failed.' }
+    Copy-Item -LiteralPath (Join-Path $appDirectory 'MajdataEdit.runtimeconfig.json') -Destination (Join-Path $sourceDirectory 'VerifyEditor.runtimeconfig.json') -Force
+    $verificationDirectory = Join-Path $env:LOCALAPPDATA 'Temp\maidit-k\viewer-check'
+    New-Item -ItemType Directory -Path $verificationDirectory -Force | Out-Null
+    & dotnet (Join-Path $sourceDirectory 'VerifyEditor.dll') $appDirectory (Join-Path $OriginalDirectory 'MajdataEdit.dll') (Join-Path $verificationDirectory 'chart.json')
+    if ($LASTEXITCODE -ne 0) { throw 'Editor verification failed.' }
+}

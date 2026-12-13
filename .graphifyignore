@@ -1,0 +1,18 @@
+# Index only maidit-k's custom source. Runtime files and local charts stay out.
+.autosave/
+dist/
+graphify-out/
+MajdataView_Data/
+MonoBleedingEdge/
+Skin/
+SFX/
+en-US/
+ja/
+zh-CN/
+*.dll
+*.exe
+*.pdb
+*.zip
+*.rar
+*.config
+*.json

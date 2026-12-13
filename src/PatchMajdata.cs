@@ -1,0 +1,358 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Builds maidit-k v1.0.0 from the supplied Majdata v4.3.1 assemblies.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+
+internal static class PatchMajdata
+{
+    private static ModuleDefinition Module;
+    private static TypeDefinition Note;
+
+    private static IEnumerable<TypeDefinition> AllTypes(TypeDefinition type)
+    {
+        yield return type;
+        foreach (TypeDefinition nested in type.NestedTypes)
+            foreach (TypeDefinition descendant in AllTypes(nested)) yield return descendant;
+    }
+
+    private static IEnumerable<TypeDefinition> AllTypes() { return Module.Types.SelectMany(AllTypes); }
+    private static TypeDefinition Type(string name) { return AllTypes().Single(t => t.Name == name); }
+    private static MethodDefinition Method(TypeDefinition type, string name) { return type.Methods.Single(m => m.Name == name); }
+    private static FieldDefinition Field(TypeDefinition type, string name) { return type.Fields.Single(f => f.Name == name); }
+    private static FieldDefinition Flag(TypeDefinition type, string name)
+    {
+        FieldDefinition field = new FieldDefinition(name, FieldAttributes.Public, Module.TypeSystem.Boolean);
+        type.Fields.Add(field);
+        return field;
+    }
+
+    private static MethodReference StringMethod(string name, TypeReference result, params TypeReference[] arguments)
+    {
+        MethodReference method = new MethodReference(name, result, Module.TypeSystem.String) { HasThis = true };
+        foreach (TypeReference argument in arguments) method.Parameters.Add(new ParameterDefinition(argument));
+        return method;
+    }
+
+    private static void InsertBefore(MethodDefinition method, Instruction anchor, IEnumerable<Instruction> instructions)
+    {
+        ILProcessor il = method.Body.GetILProcessor();
+        foreach (Instruction instruction in instructions) il.InsertBefore(anchor, instruction);
+    }
+
+    private static void BeforeReturns(MethodDefinition method, Func<Instruction[]> make)
+    {
+        // Keep branch targets and exception boundaries pointing at the original return.
+        foreach (Instruction ret in method.Body.Instructions.Where(i => i.OpCode == OpCodes.Ret).ToArray())
+        {
+            Instruction[] added = make();
+            ret.OpCode = OpCodes.Nop;
+            foreach (Instruction instruction in added.Concat(new[] { Instruction.Create(OpCodes.Ret) }).Reverse())
+                method.Body.GetILProcessor().InsertAfter(ret, instruction);
+        }
+    }
+
+    private static void RedirectBranches(MethodDefinition method, Instruction oldTarget, Instruction newTarget)
+    {
+        foreach (Instruction instruction in method.Body.Instructions)
+        {
+            if (instruction.Operand == oldTarget) instruction.Operand = newTarget;
+            Instruction[] targets = instruction.Operand as Instruction[];
+            if (targets != null)
+                for (int i = 0; i < targets.Length; i++) if (targets[i] == oldTarget) targets[i] = newTarget;
+        }
+    }
+
+    private static void ExpandBranches()
+    {
+        Dictionary<OpCode, OpCode> branches = new Dictionary<OpCode, OpCode> {
+            {OpCodes.Br_S,OpCodes.Br}, {OpCodes.Brtrue_S,OpCodes.Brtrue}, {OpCodes.Brfalse_S,OpCodes.Brfalse},
+            {OpCodes.Beq_S,OpCodes.Beq}, {OpCodes.Bne_Un_S,OpCodes.Bne_Un}, {OpCodes.Bge_S,OpCodes.Bge},
+            {OpCodes.Bge_Un_S,OpCodes.Bge_Un}, {OpCodes.Bgt_S,OpCodes.Bgt}, {OpCodes.Bgt_Un_S,OpCodes.Bgt_Un},
+            {OpCodes.Ble_S,OpCodes.Ble}, {OpCodes.Ble_Un_S,OpCodes.Ble_Un}, {OpCodes.Blt_S,OpCodes.Blt},
+            {OpCodes.Blt_Un_S,OpCodes.Blt_Un}, {OpCodes.Leave_S,OpCodes.Leave} };
+        foreach (MethodDefinition method in AllTypes().SelectMany(t => t.Methods).Where(m => m.HasBody))
+            foreach (Instruction instruction in method.Body.Instructions)
+            {
+                OpCode expanded;
+                if (branches.TryGetValue(instruction.OpCode, out expanded)) instruction.OpCode = expanded;
+            }
+    }
+
+    private static MethodDefinition AddMineAnswerMethod()
+    {
+        TypeDefinition window = Type("MainWindow");
+        TypeDefinition timing = Type("SoundEffectTiming");
+        FieldDefinition queue = Field(window,"waitToBePlayed");
+        MethodDefinition source = Method(window,"generateSoundEffectList");
+        MethodReference count = new MethodReference("get_Count",Module.TypeSystem.Int32,queue.FieldType) { HasThis = true };
+        MethodReference item = (MethodReference)source.Body.Instructions.First(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "get_Item" && ((MethodReference)i.Operand).DeclaringType.FullName.Contains("SoundEffectTiming")).Operand;
+        MethodReference add = (MethodReference)source.Body.Instructions.First(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "Add" && ((MethodReference)i.Operand).DeclaringType.FullName.Contains("SoundEffectTiming")).Operand;
+        MethodReference abs = (MethodReference)AllTypes().SelectMany(t => t.Methods).Where(m => m.HasBody).SelectMany(m => m.Body.Instructions)
+            .First(i => i.Operand is MethodReference && ((MethodReference)i.Operand).DeclaringType.FullName == "System.Math" && ((MethodReference)i.Operand).Name == "Abs" && ((MethodReference)i.Operand).ReturnType.MetadataType == MetadataType.Double).Operand;
+        MethodDefinition helper = new MethodDefinition("AddMineAnswer",MethodAttributes.Private|MethodAttributes.HideBySig,Module.TypeSystem.Void);
+        helper.Parameters.Add(new ParameterDefinition("time",ParameterAttributes.None,Module.TypeSystem.Double));
+        window.Methods.Add(helper);
+        VariableDefinition index = new VariableDefinition(Module.TypeSystem.Int32);
+        VariableDefinition sound = new VariableDefinition(timing);
+        helper.Body.Variables.Add(index);
+        helper.Body.Variables.Add(sound);
+        helper.Body.InitLocals = true;
+        Instruction compare = Instruction.Create(OpCodes.Ldloc,index);
+        Instruction loop = Instruction.Create(OpCodes.Ldarg_0);
+        Instruction next = Instruction.Create(OpCodes.Ldloc,index);
+        List<Instruction> body = new List<Instruction> {
+            Instruction.Create(OpCodes.Br,compare), loop,Instruction.Create(OpCodes.Ldfld,queue),Instruction.Create(OpCodes.Ldloc,index),Instruction.Create(OpCodes.Callvirt,item),Instruction.Create(OpCodes.Stloc,sound),
+            Instruction.Create(OpCodes.Ldloc,sound),Instruction.Create(OpCodes.Ldfld,Field(timing,"time")),Instruction.Create(OpCodes.Ldarg_1),Instruction.Create(OpCodes.Sub),Instruction.Create(OpCodes.Call,abs),Instruction.Create(OpCodes.Ldc_R8,.001),Instruction.Create(OpCodes.Bge_Un,next),
+            Instruction.Create(OpCodes.Ldloc,sound),Instruction.Create(OpCodes.Ldc_I4_1),Instruction.Create(OpCodes.Stfld,Field(timing,"hasAnswer")),Instruction.Create(OpCodes.Ret),
+            next,Instruction.Create(OpCodes.Ldc_I4_1),Instruction.Create(OpCodes.Add),Instruction.Create(OpCodes.Stloc,index),
+            compare,Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,queue),Instruction.Create(OpCodes.Callvirt,count),Instruction.Create(OpCodes.Blt,loop),
+            Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,queue),Instruction.Create(OpCodes.Ldarg_1),Instruction.Create(OpCodes.Ldc_I4_1) };
+        MethodDefinition constructor = timing.Methods.Single(m => m.IsConstructor);
+        for (int i = 2; i < constructor.Parameters.Count; i++) body.Add(Instruction.Create(OpCodes.Ldc_I4_0));
+        body.Add(Instruction.Create(OpCodes.Newobj,constructor));
+        body.Add(Instruction.Create(OpCodes.Callvirt,add));
+        body.Add(Instruction.Create(OpCodes.Ret));
+        foreach (Instruction instruction in body) helper.Body.GetILProcessor().Append(instruction);
+        return helper;
+    }
+
+    private static void PatchWaveform(ModuleDefinition preview)
+    {
+        MethodDefinition draw = Type("MainWindow").Methods.Single(m => m.Name.StartsWith("<DrawWave>b__"));
+        VariableDefinition pen = draw.Body.Variables.Single(v => v.VariableType.FullName == "System.Drawing.Pen");
+        VariableDefinition note = draw.Body.Variables.Single(v => v.VariableType.FullName == Note.FullName);
+        Instruction firstNote = draw.Body.Instructions.First(i => i.OpCode == OpCodes.Stloc_S && i.Operand == note);
+        Instruction lastNote = draw.Body.Instructions.Last(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "MoveNext" && ((MethodReference)i.Operand).DeclaringType.FullName.Contains("SimaiNote"));
+        int pathOffset = draw.Body.Instructions.First(i => i.OpCode == OpCodes.Ldfld && ((FieldReference)i.Operand).Name == "isSlideBreak").Offset;
+        MethodReference setter = (MethodReference)draw.Body.Instructions.First(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "set_Color" && ((MethodReference)i.Operand).DeclaringType.FullName == "System.Drawing.Pen").Operand;
+        TypeDefinition previewType = preview.Types.Single(t => t.Name == "MajdataPreviewBar");
+        Instruction waveColor = draw.Body.Instructions.Single(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "get_Green");
+        waveColor.Operand = Module.ImportReference(Method(previewType,"WaveColor"));
+        Instruction durationRead = draw.Body.Instructions.Single(i => i.OpCode == OpCodes.Ldfld && ((FieldReference)i.Operand).Name == "slideTime");
+        Instruction drawSlide = draw.Body.Instructions.SkipWhile(i => i != durationRead).First(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "DrawLine");
+        Instruction sampleRead = durationRead.Next;
+        Instruction pixelRead = sampleRead.Next.Next.Next;
+        Instruction firstSampleRead = draw.Body.Instructions.Single(i => i.OpCode == OpCodes.Ldfld && ((FieldReference)i.Operand).Name == "slideStartTime").Next.Next.Next;
+        VariableDefinition timing = (VariableDefinition)draw.Body.Instructions.Single(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "getNotes").Previous.Operand;
+        InsertBefore(draw,drawSlide,new[] {
+            Instruction.Create(OpCodes.Ldloc,note),Instruction.Create(OpCodes.Ldfld,Field(Note,"noteContent")),
+            Instruction.Create(OpCodes.Ldloc,note),Instruction.Create(OpCodes.Ldfld,Field(Note,"slideStartTime")),
+            Instruction.Create(OpCodes.Ldloc,note),Instruction.Create(OpCodes.Ldfld,Field(Note,"slideTime")),
+            Instruction.Create(OpCodes.Ldloc,timing),Instruction.Create(OpCodes.Ldfld,Field(Type("SimaiTimingPoint"),"currentBpm")),
+            Instruction.Create(OpCodes.Ldloc,(VariableDefinition)sampleRead.Operand),
+            Instruction.Create(OpCodes.Ldloc,(VariableDefinition)firstSampleRead.Operand),
+            Instruction.Create(OpCodes.Ldloc,(VariableDefinition)pixelRead.Operand) });
+        drawSlide.OpCode = OpCodes.Call;
+        drawSlide.Operand = Module.ImportReference(Method(previewType,"DrawSlide"));
+        MethodReference argb = new MethodReference("FromArgb",setter.Parameters[0].ParameterType,setter.Parameters[0].ParameterType);
+        for (int i = 0; i < 3; i++) argb.Parameters.Add(new ParameterDefinition(Module.TypeSystem.Int32));
+        MethodDefinition helper = new MethodDefinition("SetMineWaveformColor",MethodAttributes.Private|MethodAttributes.Static|MethodAttributes.HideBySig,Module.TypeSystem.Void);
+        helper.Parameters.Add(new ParameterDefinition(pen.VariableType));
+        helper.Parameters.Add(new ParameterDefinition(setter.Parameters[0].ParameterType));
+        helper.Parameters.Add(new ParameterDefinition(Note));
+        helper.Parameters.Add(new ParameterDefinition(Module.TypeSystem.Boolean));
+        Type("MainWindow").Methods.Add(helper);
+        Instruction head = Instruction.Create(OpCodes.Ldarg_2);
+        Instruction color = Instruction.Create(OpCodes.Ldc_I4,115);
+        Instruction normal = Instruction.Create(OpCodes.Ldarg_0);
+        foreach (Instruction instruction in new[] {
+            Instruction.Create(OpCodes.Ldarg_3),Instruction.Create(OpCodes.Brfalse,head),Instruction.Create(OpCodes.Ldarg_2),Instruction.Create(OpCodes.Ldfld,Field(Note,"isSlideMine")),Instruction.Create(OpCodes.Brtrue,color),Instruction.Create(OpCodes.Br,normal),
+            head,Instruction.Create(OpCodes.Ldfld,Field(Note,"isMine")),Instruction.Create(OpCodes.Brfalse,normal),
+            color,Instruction.Create(OpCodes.Ldc_I4,115),Instruction.Create(OpCodes.Ldc_I4,115),Instruction.Create(OpCodes.Call,argb),Instruction.Create(OpCodes.Starg,helper.Parameters[1]),
+            normal,Instruction.Create(OpCodes.Ldarg_1),Instruction.Create(OpCodes.Callvirt,setter),Instruction.Create(OpCodes.Ret) }) helper.Body.GetILProcessor().Append(instruction);
+        foreach (Instruction instruction in draw.Body.Instructions.Where(i => i.Offset > firstNote.Offset && i.Offset < lastNote.Offset && i.Operand == setter).ToArray())
+        {
+            // Both sides of conditional colors can branch directly to the
+            // original setter. They must also load the new helper arguments.
+            Instruction mineArgument = Instruction.Create(OpCodes.Ldloc,note);
+            RedirectBranches(draw,instruction,mineArgument);
+            InsertBefore(draw,instruction,new[] {mineArgument,Instruction.Create(instruction.Offset >= pathOffset ? OpCodes.Ldc_I4_1 : OpCodes.Ldc_I4_0)});
+            instruction.OpCode = OpCodes.Call;
+            instruction.Operand = helper;
+        }
+    }
+
+    private static void PatchEditor(string filename, ModuleDefinition preview)
+    {
+        MethodDefinition title = Type("MainWindow").Methods.Single(m => m.Name == "GetWindowsTitleString" && m.Parameters.Count == 0);
+        title.Body.Instructions.Clear();
+        title.Body.GetILProcessor().Append(Instruction.Create(OpCodes.Ldstr,"maidit-k v1.0.0"));
+        title.Body.GetILProcessor().Append(Instruction.Create(OpCodes.Ret));
+        foreach (CustomAttribute attribute in Module.Assembly.CustomAttributes)
+        {
+            string value;
+            switch (attribute.AttributeType.Name)
+            {
+                case "AssemblyTitleAttribute": case "AssemblyProductAttribute": value = "maidit-k"; break;
+                case "AssemblyFileVersionAttribute": value = "1.0.0.0"; break;
+                case "AssemblyInformationalVersionAttribute": value = "1.0.0"; break;
+                default: continue;
+            }
+            attribute.ConstructorArguments[0] = new CustomAttributeArgument(Module.TypeSystem.String,value);
+        }
+        Note = Type("SimaiNote");
+        FieldDefinition mine = Flag(Note, "isMine");
+        FieldDefinition slideMine = Flag(Note, "isSlideMine");
+        TypeDefinition timing = Type("SimaiTimingPoint");
+        MethodDefinition original = Method(timing, "getSingleNote");
+        original.Name = "getSingleNoteWithoutMine";
+        MethodDefinition wrapper = new MethodDefinition("getSingleNote", original.Attributes, Note);
+        wrapper.Parameters.Add(new ParameterDefinition("noteText", ParameterAttributes.None, Module.TypeSystem.String));
+        timing.Methods.Add(wrapper);
+        foreach (MethodDefinition caller in AllTypes().SelectMany(t => t.Methods).Where(m => m.HasBody && m != wrapper))
+            foreach (Instruction instruction in caller.Body.Instructions)
+                if (instruction.Operand == original) instruction.Operand = wrapper;
+
+        VariableDefinition parsed = new VariableDefinition(Note);
+        VariableDefinition firstSlide = new VariableDefinition(Module.TypeSystem.Int32);
+        VariableDefinition mineIndex = new VariableDefinition(Module.TypeSystem.Int32);
+        wrapper.Body.Variables.Add(parsed);
+        wrapper.Body.Variables.Add(firstSlide);
+        wrapper.Body.Variables.Add(mineIndex);
+        wrapper.Body.InitLocals = true;
+        ILProcessor il = wrapper.Body.GetILProcessor();
+        MethodReference replace = StringMethod("Replace", Module.TypeSystem.String, Module.TypeSystem.String, Module.TypeSystem.String);
+        MethodReference index = StringMethod("IndexOf", Module.TypeSystem.Int32, Module.TypeSystem.Char);
+        MethodReference first = StringMethod("IndexOfAny", Module.TypeSystem.Int32, new ArrayType(Module.TypeSystem.Char));
+        MethodReference chars = StringMethod("ToCharArray", new ArrayType(Module.TypeSystem.Char));
+        MethodReference substring = StringMethod("Substring", Module.TypeSystem.String, Module.TypeSystem.Int32);
+        MethodReference contains = StringMethod("Contains", Module.TypeSystem.Boolean, Module.TypeSystem.String);
+        Instruction noHeadMine = Instruction.Create(OpCodes.Nop);
+        Instruction setHeadMine = Instruction.Create(OpCodes.Nop);
+        Instruction finish = Instruction.Create(OpCodes.Nop);
+        foreach (Instruction instruction in new[] {
+            Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Ldarg_1),
+            Instruction.Create(OpCodes.Ldstr,"m"), Instruction.Create(OpCodes.Ldstr,""), Instruction.Create(OpCodes.Callvirt,replace),
+            Instruction.Create(OpCodes.Call,original), Instruction.Create(OpCodes.Stloc,parsed),
+            Instruction.Create(OpCodes.Ldarg_1), Instruction.Create(OpCodes.Ldc_I4,(int)'m'), Instruction.Create(OpCodes.Callvirt,index), Instruction.Create(OpCodes.Stloc,mineIndex),
+            Instruction.Create(OpCodes.Ldloc,mineIndex), Instruction.Create(OpCodes.Ldc_I4_0), Instruction.Create(OpCodes.Blt,finish),
+            Instruction.Create(OpCodes.Ldarg_1), Instruction.Create(OpCodes.Ldstr,"-^v<>Vpqszw"), Instruction.Create(OpCodes.Callvirt,chars),
+            Instruction.Create(OpCodes.Callvirt,first), Instruction.Create(OpCodes.Stloc,firstSlide),
+            Instruction.Create(OpCodes.Ldloc,firstSlide), Instruction.Create(OpCodes.Ldc_I4_0), Instruction.Create(OpCodes.Blt,setHeadMine),
+            Instruction.Create(OpCodes.Ldloc,mineIndex), Instruction.Create(OpCodes.Ldloc,firstSlide), Instruction.Create(OpCodes.Bge,noHeadMine),
+            setHeadMine, Instruction.Create(OpCodes.Ldloc,parsed), Instruction.Create(OpCodes.Ldc_I4_1), Instruction.Create(OpCodes.Stfld,mine),
+            noHeadMine, Instruction.Create(OpCodes.Ldloc,firstSlide), Instruction.Create(OpCodes.Ldc_I4_0), Instruction.Create(OpCodes.Blt,finish),
+            Instruction.Create(OpCodes.Ldloc,parsed), Instruction.Create(OpCodes.Ldarg_1), Instruction.Create(OpCodes.Ldloc,firstSlide),
+            Instruction.Create(OpCodes.Callvirt,substring), Instruction.Create(OpCodes.Ldstr,"m"), Instruction.Create(OpCodes.Callvirt,contains), Instruction.Create(OpCodes.Stfld,slideMine),
+            finish, Instruction.Create(OpCodes.Ldloc,parsed), Instruction.Create(OpCodes.Ret) }) il.Append(instruction);
+
+        // Keep answer ticks for mines; omit tap/touch/break hit sounds.
+        MethodDefinition sound = Method(Type("MainWindow"), "generateSoundEffectList");
+        Instruction typeRead = sound.Body.Instructions.First(i => i.OpCode == OpCodes.Ldfld && ((FieldReference)i.Operand).Name == "noteType");
+        Instruction noteLoad = typeRead.Previous;
+        Instruction nextNote = sound.Body.Instructions.Last(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "MoveNext" && ((MethodReference)i.Operand).DeclaringType.FullName.Contains("SimaiNote")).Previous;
+        FieldReference answer = (FieldReference)sound.Body.Instructions.First(i => i.OpCode == OpCodes.Stfld && ((FieldReference)i.Operand).Name == "hasAnswer").Operand;
+        Instruction goOriginal = Instruction.Create(OpCodes.Nop);
+        VariableDefinition soundNote = sound.Body.Variables.Single(v => v.VariableType.FullName == Note.FullName);
+        VariableDefinition soundTiming = sound.Body.Variables.First(v => v.VariableType.Name == "SoundEffectTiming");
+        MethodDefinition addAnswer = AddMineAnswerMethod();
+        Instruction endAnswer = Instruction.Create(OpCodes.Ldloc,soundNote);
+        Instruction maybeHold = Instruction.Create(OpCodes.Ldloc,soundNote);
+        FieldReference groupField = (FieldReference)sound.Body.Instructions.First(i => i.OpCode == OpCodes.Ldfld && ((FieldReference)i.Operand).Name == "noteGroup").Operand;
+        VariableDefinition groupLocal = sound.Body.Variables.Single(v => v.VariableType.FullName == groupField.DeclaringType.FullName);
+        InsertBefore(sound, noteLoad, new[] {
+            Instruction.Create(OpCodes.Ldloc,soundNote), Instruction.Create(OpCodes.Ldfld,mine), Instruction.Create(OpCodes.Brfalse,goOriginal),
+            Instruction.Create(OpCodes.Ldloc,soundTiming), Instruction.Create(OpCodes.Ldc_I4_1), Instruction.Create(OpCodes.Stfld,Module.ImportReference(answer)),
+            Instruction.Create(OpCodes.Ldloc,soundNote), Instruction.Create(OpCodes.Ldfld,Field(Note,"noteType")), Instruction.Create(OpCodes.Ldc_I4_1),
+            Instruction.Create(OpCodes.Bne_Un,maybeHold),Instruction.Create(OpCodes.Br,goOriginal),
+            maybeHold,Instruction.Create(OpCodes.Ldfld,Field(Note,"noteType")),Instruction.Create(OpCodes.Ldc_I4_2),Instruction.Create(OpCodes.Beq,endAnswer),
+            Instruction.Create(OpCodes.Ldloc,soundNote),Instruction.Create(OpCodes.Ldfld,Field(Note,"noteType")),Instruction.Create(OpCodes.Ldc_I4_4),Instruction.Create(OpCodes.Bne_Un,nextNote),
+            endAnswer,Instruction.Create(OpCodes.Ldfld,Field(Note,"holdTime")),Instruction.Create(OpCodes.Ldc_R8,0.0),Instruction.Create(OpCodes.Ble_Un,nextNote),
+            Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldloc,groupLocal),Instruction.Create(OpCodes.Ldfld,groupField),Instruction.Create(OpCodes.Ldfld,Field(timing,"time")),
+            Instruction.Create(OpCodes.Ldloc,soundNote),Instruction.Create(OpCodes.Ldfld,Field(Note,"holdTime")),Instruction.Create(OpCodes.Add),Instruction.Create(OpCodes.Call,addAnswer),Instruction.Create(OpCodes.Br,nextNote),
+            // Mine star heads can still precede an ordinary slide path.
+            goOriginal });
+        // For slides, suppress the head and path sounds independently.
+        Instruction slideHeadRead = sound.Body.Instructions.First(i => i.OpCode == OpCodes.Ldfld && ((FieldReference)i.Operand).Name == "isSlideNoHead");
+        Instruction pathStart = (Instruction)slideHeadRead.Next.Operand;
+        Instruction pathGuard = Instruction.Create(OpCodes.Ldloc,soundNote);
+        RedirectBranches(sound,pathStart,pathGuard);
+        InsertBefore(sound,pathStart,new[] { pathGuard, Instruction.Create(OpCodes.Ldfld,slideMine), Instruction.Create(OpCodes.Brtrue,nextNote) });
+        InsertBefore(sound,slideHeadRead.Previous,new[] {
+            Instruction.Create(OpCodes.Ldloc,soundNote), Instruction.Create(OpCodes.Ldfld,mine), Instruction.Create(OpCodes.Brtrue,pathGuard) });
+
+        PatchWaveform(preview);
+        ExpandBranches();
+        Module.Write(filename);
+    }
+
+    private static MethodReference Hook(ModuleDefinition runtime, string name)
+    {
+        return Module.ImportReference(runtime.Types.Single(t => t.Name == "MajdataMineRuntime").Methods.Single(m => m.Name == name));
+    }
+
+    private static void PatchViewer(string filename, ModuleDefinition runtime)
+    {
+        Note = Type("SimaiNote");
+        Flag(Note,"isMine");
+        Flag(Note,"isSlideMine");
+        TypeDefinition loader = Type("JsonDataLoader");
+        MethodDefinition load = Method(loader,"LoadJson");
+        VariableDefinition parsed = load.Body.Variables.Single(v => v.VariableType.Name == "SimaiNote");
+        foreach (string dropType in new[] { "TapDrop", "HoldDrop", "TouchDrop", "TouchHoldDrop" })
+        {
+            VariableDefinition local = load.Body.Variables.Single(v => v.VariableType.Name == dropType);
+            Instruction lastAssignment = load.Body.Instructions.Last(i => i.OpCode == OpCodes.Stfld && ((FieldReference)i.Operand).DeclaringType.Name == dropType);
+            InsertBefore(load,lastAssignment.Next,new[] {
+                Instruction.Create(OpCodes.Ldloc,local),Instruction.Create(OpCodes.Ldloc,parsed),Instruction.Create(OpCodes.Call,Hook(runtime,"Configure")) });
+        }
+        // Mines do not create the normal yellow connector between simultaneous notes.
+        MethodDefinition eachLine = AllTypes().SelectMany(t => t.Methods).Single(m => m.Name.Contains("<LoadJson>b__") && m.HasBody && m.Body.Instructions.Count(i => i.OpCode == OpCodes.Ldfld && ((FieldReference)i.Operand).Name == "noteType") == 2);
+        Instruction eachFirst = eachLine.Body.Instructions[0];
+        InsertBefore(eachLine,eachFirst,new[] {
+            Instruction.Create(OpCodes.Ldarg_1),Instruction.Create(OpCodes.Ldfld,Field(Note,"isMine")),Instruction.Create(OpCodes.Brfalse,eachFirst),Instruction.Create(OpCodes.Ldc_I4_0),Instruction.Create(OpCodes.Ret) });
+        // Carry independent head and path flags through the existing slide splitter.
+        MethodDefinition copy = AllTypes().SelectMany(t => t.Methods).Single(m => m.Name.Contains("<InstantiateStarGroup>b__") && m.HasBody && m.Body.Instructions.Any(i => i.OpCode == OpCodes.Stfld && ((FieldReference)i.Operand).Name == "isSlideBreak"));
+        FieldReference source = (FieldReference)copy.Body.Instructions.First(i => i.OpCode == OpCodes.Ldfld && ((FieldReference)i.Operand).Name == "note").Operand;
+        BeforeReturns(copy,() => new[] {"isMine","isSlideMine"}.SelectMany(name => new[] {
+            Instruction.Create(OpCodes.Ldarg_1),Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,source),
+            Instruction.Create(OpCodes.Ldfld,Field(Note,name)),Instruction.Create(OpCodes.Stfld,Field(Note,name)) }).ToArray());
+
+        foreach (string name in new[] {"InstantiateStar","InstantiateWifi"})
+        {
+            MethodDefinition instantiate = Method(loader,name);
+            VariableDefinition head = instantiate.Body.Variables.Single(v => v.VariableType.Name == "StarDrop");
+            VariableDefinition path = instantiate.Body.Variables.Single(v => v.VariableType.Name == (name == "InstantiateStar" ? "SlideDrop" : "WifiDrop"));
+            BeforeReturns(instantiate,() => new[] {
+                Instruction.Create(OpCodes.Ldloc,head),Instruction.Create(OpCodes.Ldloc,path),Instruction.Create(OpCodes.Ldarg_2),Instruction.Create(OpCodes.Call,Hook(runtime,"ConfigureSlide")) });
+        }
+
+        foreach (string name in new[] {"TapDrop","StarDrop","HoldDrop","TouchDrop","TouchHoldDrop","SlideDrop","WifiDrop"})
+        {
+            TypeDefinition drop = Type(name);
+            BeforeReturns(Method(drop,"Start"),() => new[] {Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Call,Hook(runtime,"AfterStart"))});
+            MethodDefinition update = Method(drop,"Update");
+            Instruction first = update.Body.Instructions[0];
+            InsertBefore(update,first,new[] {Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Call,Hook(runtime,"BeforeUpdate")),Instruction.Create(OpCodes.Brfalse,first),Instruction.Create(OpCodes.Ret)});
+        }
+        ExpandBranches();
+        Module.Write(filename);
+    }
+
+    private static int Main(string[] args)
+    {
+        if (args.Length != 3) throw new ArgumentException("Usage: PatchMajdata.exe original-folder output-folder MineRuntime.dll");
+        DefaultAssemblyResolver resolver = new DefaultAssemblyResolver();
+        resolver.AddSearchDirectory(args[0]);
+        resolver.AddSearchDirectory(Path.Combine(args[0],"MajdataView_Data","Managed"));
+        ReaderParameters reader = new ReaderParameters { AssemblyResolver = resolver, InMemory = true };
+        using (ModuleDefinition editor = ModuleDefinition.ReadModule(Path.Combine(args[0],"MajdataEdit.dll"),reader))
+        using (ModuleDefinition preview = ModuleDefinition.ReadModule(Path.Combine(args[1],"MajdataPreview.dll"),reader))
+        {
+            Module = editor;
+            PatchEditor(Path.Combine(args[1],"MajdataEdit.dll"),preview);
+        }
+        using (ModuleDefinition view = ModuleDefinition.ReadModule(Path.Combine(args[0],"MajdataView_Data","Managed","Assembly-CSharp.dll"),reader))
+        using (ModuleDefinition runtime = ModuleDefinition.ReadModule(args[2],reader))
+        {
+            Module = view;
+            PatchViewer(Path.Combine(args[1],"MajdataView_Data","Managed","Assembly-CSharp.dll"),runtime);
+        }
+        Console.WriteLine("Built maidit-k v1.0.0 with mine support and slide chain preview.");
+        return 0;
+    }
+}

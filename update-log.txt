@@ -1,0 +1,38 @@
+maidit-k - update log
+
+v1.0.0 - Mine Notes & Slide Chain Preview
+First maidit-k release, based on the original Majdata v4.3.1.
+
+Mine notes
+  - Added the lowercase m modifier for taps, holds, touches, touch holds,
+    stars, slide paths, slide chains, and wifi slides.
+  - Slide path modifiers work immediately before or after duration
+    brackets, across the supported slide shapes and duration formats.
+  - Mine flags for star heads and slide paths remain independent.
+  - Added mine artwork, guides, and gray note markers in the preview bar.
+  - Mines use normal visual hit effects, hold glow, touch effects, and
+    slide completion judgments while retaining their mine appearance.
+  - Mine slides and wifi use normal smooth or stepped tracing. Chain
+    segments disappear at their individual ends and count correctly.
+  - Kept answer ticks and suppressed ordinary hit sounds for mine parts.
+
+Preview bar
+  - Changed the green audio waveform to muted gray.
+  - Each slide chain segment now shows its own duration span on the row
+    for its starting button.
+  - Supports shared chain durations and explicit per-segment durations,
+    for ordinary and mine slides. Shared timing follows this viewer.
+
+Fixes and packaging
+  - Fixed the invalid IL error when opening charts or redrawing the
+    waveform, including resize and zoom.
+  - Fixed mine completion, cleanup after seeking, and autoplay counts.
+  - Named the project maidit-k, starting at v1.0.0, with a matching
+    launcher and editor title.
+  - Included credits, licenses, syntax notes, source, and rebuild steps.
+  - Consolidated the release into one folder and one ZIP.
+  - Added a repository README, upload exclusions, portable build/test
+    paths, and a Graphify map of the custom source.
+
+This release provides autoplay preview. Interactive mine avoidance/input
+judgment has not been added.

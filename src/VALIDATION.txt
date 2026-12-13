@@ -1,0 +1,86 @@
+maidit-k v1.0.0 - validation
+Validated against the supplied Majdata v4.3.1 build.
+
+Original archive SHA-256:
+39ED70988014D10F6A2FB3A8019CC21BF31F9C577BE261200F5429F3C61CB5D1
+
+1274 editor checks passed:
+  - Original charts produce the same parsed notes and sound events.
+  - Mine taps, holds, touches, touch holds, stars, and wifi slides parse.
+  - Mine flags survive serialized chart output.
+  - Both m[...] and [...]m produce identical mine slide paths across
+    all 14 slide forms and five supported duration formats.
+  - Mine flags on timed chain segments leave head flags independent.
+  - Mine hold answer ticks, normal/mine mixed sounds, and gray waveform
+    marker selection are verified.
+  - The entire waveform drawing method is compiled with the .NET JIT.
+    The previously distributed DLL fails this check with the same
+    InvalidProgramException shown in the user's error dialogs.
+  - Audio waveform uses #888888 with 82/255 opacity (reference: 0.32).
+  - The screenshot chain 7^6s2^3[8:3] at BPM 170 splits into rows 7, 6,
+    and 2, with durations proportional to the viewer weights 8:31:8.
+  - All supported chain forms and five duration formats split for both
+    ordinary and mine paths, and retain their complete shared duration.
+  - Explicit per-segment timing is retained. Incomplete/invalid chain
+    text safely falls back to the editor's existing single-line preview.
+
+41 real editor UI checks passed:
+  - The actual editor starts and handles an empty-window resize.
+  - The renamed maidit-k.exe launcher loads the editor and resources.
+  - The maidit-k v1.0.0 title is retained at startup and with all three
+    normal/mine/mixed chart fixtures open.
+  - Normal, mine-only, and mixed chart folders open with generated OGG
+    audio using the editor's real initFromFile path.
+  - Difficulty selection, audio decoding, chart waveform drawing,
+    waveform zoom, and loaded-window resizing complete without errors.
+  - Screenshots of all three opened charts were captured.
+  - Pixel checks on the actual bitmap confirm decoded audio is gray
+    with no green waveform pixels, and the screenshot's three chain
+    spans appear on their own rows, with no extra destination span.
+  - Mine chain spans retain gray mine marker colors.
+
+132 Unity player integration checks passed with Direct3D 11 enabled:
+  - All mine objects load and use mine sprites and guides.
+  - Mine taps, forced stars, slide heads, and holds use the existing hit
+    effect manager, including break effects for break mines.
+  - Holds and touch holds show ordinary hold glow. Hold shine retains
+    the mine artwork; EX/break appearance remains a mine appearance.
+  - Touches and touch holds spawn the ordinary touch completion effect.
+  - Mine slides and wifi use the original viewer movement and tracing
+    with both smooth and stepped animation, retaining mine sprites.
+  - Chain segments disappear at their individual ends and count once,
+    with the ordinary judgment shown at the final segment only.
+  - Mine objects expire at their ends, including after a forward seek.
+  - Break mine touch and touch hold counts match chart totals.
+  - Three passes cover smooth tracing, stepped tracing, and a direct
+    seek beyond the chart. Final cumulative autoplay counts match totals:
+      TAP 36/36, HOLD 6/6, SLIDE 15/15, TOUCH 3/3, BREAK 12/12.
+  - No exceptions were logged during the final run.
+
+The ready-to-run application contains no verification hooks or assemblies.
+Original embedded application resources were verified byte for byte.
+
+Waveform fix:
+  The original patch changed Pen.Color calls to a mine-color helper that
+  takes two additional arguments. A conditional color branch still
+  targeted the call directly, skipping those arguments and making the
+  drawing method invalid. That branch now targets the argument loads.
+  This fix is retained in the current build. Mine parsing, generalized
+  slide syntax, and mine sound behavior are unchanged by the effects update.
+
+Visual effects update:
+  The mine completion hook calls existing hit effects while preserving
+  mine counters and seek-safe cleanup. Original slide Update methods
+  run while a mine slide is active, replacing the old custom movement
+  and full-chain track retention. Ordinary hold glow and shine run
+  normally. Touch fireworks follow their original chart flag.
+
+Preview bar update:
+  Only the audio waveform color and slide-path drawing call are replaced.
+  Note head colors, mine flags, sounds, and playback timing are unchanged.
+  The preview helper reproduces this build's chain allocation, using
+  the prefab child counts read from its running viewer. Changing to a
+  different viewer/prefab set requires recapturing those weights.
+
+This validates editor parsing and autoplay preview. This Majdata version
+has no interactive mine input/avoidance judgment system.

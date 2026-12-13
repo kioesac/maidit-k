@@ -1,0 +1,52 @@
+# maidit-k v1.0.0 source
+
+maidit-k is kioesac's personal version of Majdata v4.3.1, adding mine notes and individual slide chain duration previews. See the [project README](../README.md) for downloads and features, and `../about-this.txt`, `../update-log.txt`, `../MINE-NOTES.txt`, and `../PREVIEW-BAR.txt` for credits and usage.
+
+This folder contains the source for all maidit-k changes to the supplied compiled editor and viewer. The unmodified Majdata application and old update archives are not included.
+
+- `PatchMajdata.cs`: applies editor/viewer assembly edits for mine parsing, independent flags, sounds, visual hooks, waveform drawing, and the maidit-k title.
+- `MineRuntime.cs`: mine appearance, guides, normal hit effects, completion, cleanup, and autoplay counting. Slide tracing and hold glow use the viewer's existing animation.
+- `PreviewBar.cs`: gray audio waveform and individual slide chain duration spans. Shared timing uses the prefab child counts captured from this viewer.
+- `Build.ps1`: compiles these components and applies the patch to the exact unmodified v4.3.1 input assemblies.
+- `VerifyEditor.cs`: parser, sound, JSON, JIT, waveform color, and chain timing regression checks.
+- `VerifyEditorUi.cs` and `Verify-EditorUi.ps1`: test the renamed launcher, title, chart opening, audio, waveform pixels, segment rows, switching, resizing, and zoom in a temporary copy.
+- `VerifyViewer.cs` and `Verify-Viewer.ps1`: test mine effects, smooth/stepped tracing, chain completion, counts, and seeking in a temporary Unity copy.
+- `Mono.Cecil.dll`: Mono.Cecil 0.11.6, used only for building and verification; see `LICENSE_Mono.Cecil.txt`.
+- `VALIDATION.txt`: validation results and practical limits.
+
+## Rebuilding
+
+Use Windows with the .NET 6.0.36 and Windows Desktop 6.0.36 runtimes. Unpack [Microsoft.Net.Compilers.Toolset 4.8.0](https://www.nuget.org/packages/Microsoft.Net.Compilers.Toolset/4.8.0) to `%LOCALAPPDATA%\maidit-k\tools\roslyn`, or supply `-ToolsDirectory` pointing to a folder with that `roslyn` subfolder. All three scripts accept `-ToolsDirectory`.
+
+The application ZIP includes `Mono.Cecil.dll` for local builds. Source checkouts exclude this binary; unpack [Mono.Cecil 0.11.6](https://www.nuget.org/packages/Mono.Cecil/0.11.6) and copy its `lib/net40/Mono.Cecil.dll` beside these scripts. The MIT license is in `LICENSE_Mono.Cecil.txt`.
+
+For a source checkout, extract the complete maidit-k application ZIP to a separate folder. Pass that folder as `-AppDirectory` when building or running either verifier. The default is the parent of this `src` folder, which works inside the complete application. The base application, Unity libraries, and runtime assets are required; these sources alone cannot rebuild the upstream application.
+
+Provide the unmodified Majdata v4.3.1 application directory as `-OriginalDirectory`. It must contain these exact files from the build maidit-k was based on:
+
+```text
+MajdataEdit.dll
+  SHA-256: 29580017985FAC05FFD6B30FC530C5578BE80AE80405BBB9C3EFD9216AA66C7D
+MajdataView_Data/Managed/Assembly-CSharp.dll
+  SHA-256: 3C1969A32D7191367218D4CC20DA290EE5BEA88BFF9FA14EFBD12C544A8F4E6B
+```
+
+The script rejects other inputs before modifying the application. The original binaries are deliberately excluded from this release; obtain that v4.3.1 build separately if rebuilding.
+
+Run from this folder:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\Build.ps1" -OriginalDirectory "C:\path\to\original-v4.3.1" -AppDirectory "C:\path\to\maidit-k" -Verify
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\Verify-EditorUi.ps1" -AppDirectory "C:\path\to\maidit-k"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\Verify-Viewer.ps1" -AppDirectory "C:\path\to\maidit-k" -Graphics
+```
+
+Run the UI and viewer checks sequentially. Test copies, charts, logs, and captures go under `%LOCALAPPDATA%\Temp\maidit-k`. Verification hooks are applied only to those copies. Build/test outputs are not needed to run maidit-k and are excluded from Git. The editor assembly identity and internal Majdata filenames remain compatible with the original resource and viewer loaders; the launcher is `maidit-k.exe`.
+
+## Credits and license
+
+Original editor and viewer by [LingFeng-bbben and contributors](https://github.com/LingFeng-bbben/MajdataView), with [MajdataEdit](https://github.com/LingFeng-bbben/MajdataEdit).
+
+Mine syntax, PNG artwork, and preview style follow [Susuy0725/web-mai-chart-x](https://github.com/Susuy0725/web-mai-chart-x), reference commit `3abe02584637f6b40dc1df8b190df89265d65648`.
+
+New source here is GPL-3.0-or-later. The application folder includes `LICENSE`, `LICENSE_MajdataEdit`, and `LICENSE_web-mai-chart-x`; keep the upstream credits and licenses.

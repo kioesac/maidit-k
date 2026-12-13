@@ -1,0 +1,39 @@
+# Keep this repository focused on custom source, documentation, and mine assets.
+# The complete runnable application belongs in GitHub Releases.
+/*
+!/.gitignore
+!/.gitattributes
+!/.graphifyignore
+!/README.md
+!/LICENSE
+!/LICENSE_MajdataEdit
+!/LICENSE_web-mai-chart-x
+!/about-this.txt
+!/update-log.txt
+!/MINE-NOTES.txt
+!/PREVIEW-BAR.txt
+!/src/
+!/Skin/
+!/graphify-out/
+
+/src/*
+!/src/*.cs
+!/src/*.ps1
+!/src/*.md
+!/src/VALIDATION.txt
+!/src/LICENSE_Mono.Cecil.txt
+
+/Skin/*
+!/Skin/*mine*.png
+!/Skin/*Mine*.png
+
+/graphify-out/*
+!/graphify-out/graph.json
+!/graphify-out/graph.html
+!/graphify-out/GRAPH_REPORT.md
+
+# Common editor and OS files, including any nested copies.
+**/.DS_Store
+**/Thumbs.db
+**/desktop.ini
+**/*~
