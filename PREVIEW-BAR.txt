@@ -1,8 +1,8 @@
-maidit-k v1.0.0 - PREVIEW BAR
+maidit-k v1.0.1 - PREVIEW BAR
 
-The audio waveform is now muted gray, matching the reference screenshot's
+The audio waveform is muted gray, matching the reference screenshot's
 #888888 color at approximately 32% opacity. Note markers keep their own
-colors, including gray mine markers.
+colors. Mine markers are purple (#B46BFF) since v1.0.1.
 
 Each slide-chain segment now has its own dotted duration span, on the
 row for that segment's starting button. The spans show when each segment
@@ -19,7 +19,7 @@ Examples:
 The same breakdown applies to mine chains. Both m[...] and [...]m
 remain accepted, and mine head/path flags remain independent.
 
-This update changes the preview drawing only. Chart timing, audio,
+These changes affect the preview drawing only. Chart timing, audio,
 note judgment/counting, mine hit effects, and slide tracing are retained.
 
 Keep MajdataPreview.dll beside maidit-k.exe, and keep the included

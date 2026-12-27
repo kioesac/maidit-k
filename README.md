@@ -1,61 +1,68 @@
 # maidit-k
 
-**v1.0.0 — Mine Notes & Slide Chain Preview**
+maidit-k is kioesac's customized version of Majdata v4.3.1, a chart editor and viewer for maimai charts. It adds mine notes, a clearer slide preview, and a background that can fill the whole viewer window. It is free to use.
 
-maidit-k is kioesac's personal customization of **Majdata v4.3.1**, made for my own preferences, settings, and chart editing. Free to use.
+The current version is v1.0.1. The [update log](update-log.txt) lists what changed.
 
-## Download and run
+## Download
 
-[Download maidit-k-v1.0.0.zip](https://github.com/kioesac/maidit-k/releases/download/v1.0.0/maidit-k-v1.0.0.zip), extract the whole folder, and run **`maidit-k.exe`** on Windows. Keep the included DLLs, skins, viewer data, and runtime folders together. The editor requires the .NET 6 Windows Desktop Runtime.
+1. Install the [.NET 6 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/6.0) for Windows if you do not have it.
+2. Download [maidit-k-v1.0.1.zip](https://github.com/kioesac/maidit-k/releases/download/v1.0.1/maidit-k-v1.0.1.zip).
+3. Extract the whole folder and keep its files together.
+4. Run `maidit-k.exe`.
 
-The repository contains the custom source, mine artwork, documentation, and code graph. The application ZIP includes the compiled editor and Unity viewer. A source checkout alone is not a runnable application.
+This repository holds only the source, artwork, and documentation. You need the ZIP to run the program.
 
-## Features
+## What it adds to Majdata
 
-- Mine taps, holds, touches, touch holds, stars, slides, slide chains, and wifi slides.
-- Independent mine flags for star heads and slide paths, with `m` before or after duration brackets.
-- Mine artwork with normal visual hit effects, hold glow, and slide tracing.
-- A muted gray audio waveform and separate duration spans for every slide chain segment.
-- Fixes for waveform drawing, mine completion, autoplay counting, and cleanup after seeking.
+### Mine notes
 
-Examples:
+Add a lowercase `m` to turn a note into a mine. This works for taps, holds, touches, touch holds, stars, slides, slide chains, and wifi slides. Mines are purple in the viewer and in the preview bar.
 
 ```text
-1m                    Mine tap
-1m-5[4:1]             Mine head with a normal slide path
-1-5[4:1]m             Normal head with a mine slide path
-1-5m[4:1]             The same mine path modifier before its duration
-(170){8}7^6s2^3[8:3],  A three-segment chain preview
+1m              Mine tap
+1mh[4:1]        Mine hold
+1m-5[4:1]       Mine star, normal slide
+1-5[4:1]m       Normal star, mine slide
+1-5m[4:1]       Same as the line above
 ```
 
-Read [about-this.txt](about-this.txt), [update-log.txt](update-log.txt), [MINE-NOTES.txt](MINE-NOTES.txt), and [PREVIEW-BAR.txt](PREVIEW-BAR.txt).
+[MINE-NOTES.txt](MINE-NOTES.txt) has the full syntax.
 
-This version provides autoplay preview. Interactive mine avoidance/input judgment has not been added. Shared chain timing is calibrated to the supplied v4.3.1 viewer.
+### Viewer background
 
-## Source and validation
+The editor settings window has three background settings. Press Stop and then Play after you change them.
 
-The custom changes are in [src/](src/). This project patches the supplied managed assemblies; it is not the complete upstream Majdata or Unity source tree. See [src/README.md](src/README.md) for dependencies, exact base assembly hashes, build commands, and verification.
+| Setting | What it does |
+|---|---|
+| Video fills whole window | The chart's video covers the whole viewer window. A chart without a video uses its cover image. This is off by default. |
+| Background Dim (inside) | Darkens the background inside the circle. `0` is full brightness and `1` is black. |
+| Background Dim (outside) | Darkens the background outside the circle, on the same scale. It needs `Video fills whole window` to be on. |
 
-The release passed **1,274 editor checks, 41 real editor UI checks, and 132 Unity viewer checks**. Details are in [src/VALIDATION.txt](src/VALIDATION.txt).
+### Preview bar
 
-The [Graphify report](graphify-out/GRAPH_REPORT.md) and [graph data](graphify-out/graph.json) describe the custom source. Download and open [graph.html](graphify-out/graph.html) locally for the interactive view; GitHub displays HTML as source. The graph covers C# and PowerShell files, with references to external APIs; it does not index the compiled application, charts, or personal autosaves.
+The audio waveform is gray. Each part of a slide chain shows its own duration on the row of its starting button. [PREVIEW-BAR.txt](PREVIEW-BAR.txt) explains the details.
 
-To regenerate the graph with Graphify installed, run from the repository root:
+### Viewer fixes
 
-```powershell
-graphify extract . --code-only
-graphify export html
-```
+- Touch holds next to each other each show their own timer ring.
+- The moving star of a later slide stays on top of earlier ones.
 
-## Before uploading
+## Limits
 
-Commit the source, mine artwork, documentation, licenses, and the three public files in `graphify-out/`. The included `.gitignore` excludes local app binaries, settings, autosaves, build outputs, archives, and Graphify caches. It keeps `src/Mono.Cecil.dll` local; contributors obtain that dependency from NuGet as described in the build guide.
+The viewer plays charts automatically. It does not judge input, so you cannot practice avoiding mines in it.
 
-Attach the complete application ZIP to a GitHub Release tagged **`v1.0.0`**. Keep your `.autosave/` folder local. If using GitHub's browser uploader, use the contents of the prepared source ZIP rather than dragging the whole runnable application folder; the browser uploader does not apply `.gitignore` rules.
+## Source
+
+The changes are in [src/](src/). They patch the compiled Majdata v4.3.1 files, so this repository does not contain the full Majdata source. [src/README.md](src/README.md) explains how to build and test them.
+
+v1.0.1 passed 1,274 editor checks, 73 editor window checks, and 249 viewer checks. [src/VALIDATION.txt](src/VALIDATION.txt) lists what they cover.
+
+The repository also has a [code map](https://github.com/kioesac/maidit-k/blob/main/graphify-out/GRAPH_REPORT.md) made with Graphify. The ZIP does not include it.
 
 ## Credits and license
 
-- **Majdata — LingFeng-bbben and contributors:** [MajdataEdit](https://github.com/LingFeng-bbben/MajdataEdit) and [MajdataView](https://github.com/LingFeng-bbben/MajdataView), the original editor and viewer.
-- **Web Mai Chart X — Susuy0725 and contributors:** [web-mai-chart-x](https://github.com/Susuy0725/web-mai-chart-x), the reference for mine syntax, mine artwork, and the preview style. Reference commit: `3abe02584637f6b40dc1df8b190df89265d65648`.
+- LingFeng-bbben and contributors made [MajdataEdit](https://github.com/LingFeng-bbben/MajdataEdit) and [MajdataView](https://github.com/LingFeng-bbben/MajdataView), the original editor and viewer.
+- Susuy0725 and contributors made [Web Mai Chart X](https://github.com/Susuy0725/web-mai-chart-x). The mine syntax, mine artwork, and preview style are based on its commit `3abe02584637f6b40dc1df8b190df89265d65648`.
 
-Custom source is **GPL-3.0-or-later**; see [LICENSE](LICENSE). Preserve the upstream notices in [LICENSE_MajdataEdit](LICENSE_MajdataEdit), [LICENSE_web-mai-chart-x](LICENSE_web-mai-chart-x), and [src/LICENSE_Mono.Cecil.txt](src/LICENSE_Mono.Cecil.txt).
+The custom source uses the GPL-3.0-or-later license. The [LICENSE](LICENSE) file also covers MajdataEdit and Web Mai Chart X, which use the same GPL-3.0 text. Keep it, these credits, and [src/LICENSE_Mono.Cecil.txt](src/LICENSE_Mono.Cecil.txt) when you share maidit-k.

@@ -1,4 +1,4 @@
-maidit-k v1.0.0 - MINE NOTES
+maidit-k v1.0.1 - MINE NOTES
 
 Start maidit-k.exe in this folder and use the normal chart editor.
 Add a lowercase m to a note to make it a mine.
@@ -24,12 +24,12 @@ Examples:
   1mw5[4:1]m         Mine wifi slide
   1m/5               Mine and normal tap together
 
-The editor shows mines in gray on the waveform and sends mine flags to
-the viewer. The viewer uses mine sprites with normal visual hit effects,
-hold glow, touch effects, and slide completion judgments. Mine slide bars
-trace and disappear behind the moving star using the normal slide
-animation and smoothing setting. Answer ticks are retained; ordinary hit
-sounds are suppressed for mine parts.
+The editor shows mines in purple (#B46BFF) on the preview bar and sends
+mine flags to the viewer. The viewer uses purple mine sprites with normal
+visual hit effects, hold glow, touch effects, and slide completion
+judgments. Mine slide bars trace and disappear behind the moving star
+using the normal slide animation and smoothing setting. Answer ticks are
+retained; ordinary hit sounds are suppressed for mine parts.
 
 This Majdata version provides autoplay preview. Mine avoidance/input
 judgment is not added. The existing autoplay combo/score counting stays
@@ -40,5 +40,11 @@ Reference:
   Commit: 3abe02584637f6b40dc1df8b190df89265d65648
 
 The mine PNG assets come from that project's Default and Shared skins.
-They are supplied under its GPL-3.0 license; see LICENSE_web-mai-chart-x.
+They are supplied under its GPL-3.0 license; see LICENSE.
+
+Modified files: the mine PNGs in Skin were recolored from gray to purple
+(#B46BFF) for maidit-k v1.0.1 on 2026-12-27. Their shapes, sizes, and
+transparency are the same as the Web Mai Chart X originals. Two files
+were not recolored: hold_mine_on.png and hold_break_mine_on.png.
+
 Source and rebuild instructions are in src/README.md.

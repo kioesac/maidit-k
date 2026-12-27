@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Builds maidit-k v1.0.0 from the supplied Majdata v4.3.1 assemblies.
+// Builds maidit-k v1.0.1 from the supplied Majdata v4.3.1 assemblies.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -23,12 +23,13 @@ internal static class PatchMajdata
     private static TypeDefinition Type(string name) { return AllTypes().Single(t => t.Name == name); }
     private static MethodDefinition Method(TypeDefinition type, string name) { return type.Methods.Single(m => m.Name == name); }
     private static FieldDefinition Field(TypeDefinition type, string name) { return type.Fields.Single(f => f.Name == name); }
-    private static FieldDefinition Flag(TypeDefinition type, string name)
+    private static FieldDefinition AddField(TypeDefinition type, string name, TypeReference fieldType)
     {
-        FieldDefinition field = new FieldDefinition(name, FieldAttributes.Public, Module.TypeSystem.Boolean);
+        FieldDefinition field = new FieldDefinition(name, FieldAttributes.Public, fieldType);
         type.Fields.Add(field);
         return field;
     }
+    private static FieldDefinition Flag(TypeDefinition type, string name) { return AddField(type, name, Module.TypeSystem.Boolean); }
 
     private static MethodReference StringMethod(string name, TypeReference result, params TypeReference[] arguments)
     {
@@ -157,12 +158,12 @@ internal static class PatchMajdata
         helper.Parameters.Add(new ParameterDefinition(Module.TypeSystem.Boolean));
         Type("MainWindow").Methods.Add(helper);
         Instruction head = Instruction.Create(OpCodes.Ldarg_2);
-        Instruction color = Instruction.Create(OpCodes.Ldc_I4,115);
+        Instruction color = Instruction.Create(OpCodes.Ldc_I4,180);
         Instruction normal = Instruction.Create(OpCodes.Ldarg_0);
         foreach (Instruction instruction in new[] {
             Instruction.Create(OpCodes.Ldarg_3),Instruction.Create(OpCodes.Brfalse,head),Instruction.Create(OpCodes.Ldarg_2),Instruction.Create(OpCodes.Ldfld,Field(Note,"isSlideMine")),Instruction.Create(OpCodes.Brtrue,color),Instruction.Create(OpCodes.Br,normal),
             head,Instruction.Create(OpCodes.Ldfld,Field(Note,"isMine")),Instruction.Create(OpCodes.Brfalse,normal),
-            color,Instruction.Create(OpCodes.Ldc_I4,115),Instruction.Create(OpCodes.Ldc_I4,115),Instruction.Create(OpCodes.Call,argb),Instruction.Create(OpCodes.Starg,helper.Parameters[1]),
+            color,Instruction.Create(OpCodes.Ldc_I4,107),Instruction.Create(OpCodes.Ldc_I4,255),Instruction.Create(OpCodes.Call,argb),Instruction.Create(OpCodes.Starg,helper.Parameters[1]),
             normal,Instruction.Create(OpCodes.Ldarg_1),Instruction.Create(OpCodes.Callvirt,setter),Instruction.Create(OpCodes.Ret) }) helper.Body.GetILProcessor().Append(instruction);
         foreach (Instruction instruction in draw.Body.Instructions.Where(i => i.Offset > firstNote.Offset && i.Offset < lastNote.Offset && i.Operand == setter).ToArray())
         {
@@ -176,11 +177,49 @@ internal static class PatchMajdata
         }
     }
 
+    private static void PatchSettings(ModuleDefinition preview)
+    {
+        TypeDefinition setting = Type("EditorSetting"), request = Type("EditRequestjson"), panel = Type("EditorSettingPanel");
+        TypeDefinition options = preview.Types.Single(t => t.Name == "MajdataEditorOptions");
+        FieldDefinition current = Field(Type("MainWindow"),"editorSetting");
+        FieldDefinition fills = Flag(setting,"videoFillsWindow");
+        FieldDefinition outside = AddField(setting,"backgroundCoverOutside",Module.TypeSystem.Single);
+        Flag(request,fills.Name);
+        AddField(request,outside.Name,outside.FieldType);
+        // Set before the base constructor call, like the other defaults, so old settings files keep it.
+        MethodDefinition constructor = setting.Methods.Single(m => m.IsConstructor);
+        InsertBefore(constructor,constructor.Body.Instructions[0],new[] {
+            Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldc_R4,0.6f),Instruction.Create(OpCodes.Stfld,outside) });
+
+        MethodDefinition load = Method(panel,"Window_Loaded");
+        BeforeReturns(load,() => new[] {
+            Instruction.Create(OpCodes.Ldarg_0),
+            Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,fills),
+            Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,outside),
+            Instruction.Create(OpCodes.Call,Module.ImportReference(Method(options,"Load"))) });
+        MethodDefinition save = Method(panel,"Save_Button_Click");
+        Instruction write = save.Body.Instructions.Single(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "SaveEditorSetting");
+        InsertBefore(save,write.Previous,new[] {
+            Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldarg_0),
+            Instruction.Create(OpCodes.Call,Module.ImportReference(Method(options,"VideoFillsWindow"))),Instruction.Create(OpCodes.Stfld,fills),
+            Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldarg_0),
+            Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,outside),
+            Instruction.Create(OpCodes.Call,Module.ImportReference(Method(options,"BackgroundCoverOutside"))),Instruction.Create(OpCodes.Stfld,outside) });
+
+        MethodDefinition send = AllTypes().SelectMany(t => t.Methods).Single(m => m.Name == "<sendRequestRun>b__0");
+        FieldReference body = (FieldReference)send.Body.Instructions.First(i => i.Operand is FieldReference && ((FieldReference)i.Operand).Name == "request").Operand;
+        FieldReference window = (FieldReference)send.Body.Instructions.First(i => i.Operand is FieldReference && ((FieldReference)i.Operand).Name == "<>4__this").Operand;
+        BeforeReturns(send,() => new[] {fills,outside}.SelectMany(field => new[] {
+            Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,body),
+            Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,window),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,field),
+            Instruction.Create(OpCodes.Stfld,Field(request,field.Name)) }).ToArray());
+    }
+
     private static void PatchEditor(string filename, ModuleDefinition preview)
     {
         MethodDefinition title = Type("MainWindow").Methods.Single(m => m.Name == "GetWindowsTitleString" && m.Parameters.Count == 0);
         title.Body.Instructions.Clear();
-        title.Body.GetILProcessor().Append(Instruction.Create(OpCodes.Ldstr,"maidit-k v1.0.0"));
+        title.Body.GetILProcessor().Append(Instruction.Create(OpCodes.Ldstr,"maidit-k v1.0.1"));
         title.Body.GetILProcessor().Append(Instruction.Create(OpCodes.Ret));
         foreach (CustomAttribute attribute in Module.Assembly.CustomAttributes)
         {
@@ -188,8 +227,8 @@ internal static class PatchMajdata
             switch (attribute.AttributeType.Name)
             {
                 case "AssemblyTitleAttribute": case "AssemblyProductAttribute": value = "maidit-k"; break;
-                case "AssemblyFileVersionAttribute": value = "1.0.0.0"; break;
-                case "AssemblyInformationalVersionAttribute": value = "1.0.0"; break;
+                case "AssemblyFileVersionAttribute": value = "1.0.1.0"; break;
+                case "AssemblyInformationalVersionAttribute": value = "1.0.1"; break;
                 default: continue;
             }
             attribute.ConstructorArguments[0] = new CustomAttributeArgument(Module.TypeSystem.String,value);
@@ -276,13 +315,14 @@ internal static class PatchMajdata
             Instruction.Create(OpCodes.Ldloc,soundNote), Instruction.Create(OpCodes.Ldfld,mine), Instruction.Create(OpCodes.Brtrue,pathGuard) });
 
         PatchWaveform(preview);
+        PatchSettings(preview);
         ExpandBranches();
         Module.Write(filename);
     }
 
-    private static MethodReference Hook(ModuleDefinition runtime, string name)
+    private static MethodReference Hook(ModuleDefinition runtime, string name, string type = "MajdataMineRuntime")
     {
-        return Module.ImportReference(runtime.Types.Single(t => t.Name == "MajdataMineRuntime").Methods.Single(m => m.Name == name));
+        return Module.ImportReference(runtime.Types.Single(t => t.Name == type).Methods.Single(m => m.Name == name));
     }
 
     private static void PatchViewer(string filename, ModuleDefinition runtime)
@@ -329,6 +369,23 @@ internal static class PatchMajdata
             Instruction first = update.Body.Instructions[0];
             InsertBefore(update,first,new[] {Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Call,Hook(runtime,"BeforeUpdate")),Instruction.Create(OpCodes.Brfalse,first),Instruction.Create(OpCodes.Ret)});
         }
+        TypeDefinition request = Type("EditRequestjson");
+        FieldDefinition outside = new FieldDefinition("backgroundCoverOutside",FieldAttributes.Public,Module.TypeSystem.Single);
+        request.Fields.Add(outside);
+        FieldDefinition fill = Flag(request,"videoFillsWindow");
+        MethodDefinition start = Method(Type("BGManager"),"Start");
+        InsertBefore(start,start.Body.Instructions[0],new[] {Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Call,Hook(runtime,"Attach","ViewerBackground"))});
+        // Only Start, OpStart and Record set the cover color; the other requests do not carry these settings.
+        MethodDefinition handle = Method(Type("HttpHandler"),"Update");
+        VariableDefinition data = handle.Body.Variables.Single(v => v.VariableType == request);
+        Instruction[] covers = handle.Body.Instructions.Where(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "set_color").ToArray();
+        if (covers.Length != 3) throw new InvalidOperationException("Unexpected viewer request handler.");
+        foreach (Instruction cover in covers)
+            InsertBefore(handle,cover.Next,new[] {
+                Instruction.Create(OpCodes.Ldloc,data),Instruction.Create(OpCodes.Ldfld,Field(request,"backgroundCover")),
+                Instruction.Create(OpCodes.Ldloc,data),Instruction.Create(OpCodes.Ldfld,outside),
+                Instruction.Create(OpCodes.Ldloc,data),Instruction.Create(OpCodes.Ldfld,fill),
+                Instruction.Create(OpCodes.Call,Hook(runtime,"Apply","ViewerBackground")) });
         ExpandBranches();
         Module.Write(filename);
     }
@@ -352,7 +409,7 @@ internal static class PatchMajdata
             Module = view;
             PatchViewer(Path.Combine(args[1],"MajdataView_Data","Managed","Assembly-CSharp.dll"),runtime);
         }
-        Console.WriteLine("Built maidit-k v1.0.0 with mine support and slide chain preview.");
+        Console.WriteLine("Built maidit-k v1.0.1 with mine support and slide chain preview.");
         return 0;
     }
 }

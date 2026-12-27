@@ -1,5 +1,33 @@
 maidit-k - update log
 
+v1.0.1 - Window Background & Purple Mines
+
+New
+  - "Video fills whole window" setting. The chart's video covers the
+    whole viewer window. A chart without a video uses its cover image.
+    This is off by default.
+  - "Background Dim (inside)" and "Background Dim (outside)" settings.
+    They darken the background inside and outside the circle. 0 is full
+    brightness and 1 is black. The outside setting needs "Video fills
+    whole window" to be on.
+  - Press Stop and then Play after you change these settings.
+
+Changed
+  - Mine notes and their markers in the preview bar are purple (#B46BFF)
+    instead of gray.
+  - The white score and time text has a thin black outline.
+
+Fixed
+  - Touch holds next to each other no longer hide each other's timer
+    ring.
+  - The moving star of a later slide stays on top of earlier ones. This
+    includes slides that share a star, like 1-5[4:1]*-4[4:1].
+
+Removed
+  - about-this.txt, LICENSE_MajdataEdit, and LICENSE_web-mai-chart-x.
+    README.md has the credits and LICENSE has the license text.
+  - The Graphify and git files from the download ZIP.
+
 v1.0.0 - Mine Notes & Slide Chain Preview
 First maidit-k release, based on the original Majdata v4.3.1.
 

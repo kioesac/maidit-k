@@ -27,7 +27,9 @@ $runtimeDirectory = Join-Path $env:ProgramFiles 'dotnet\shared\Microsoft.NETCore
 $referenceArguments = @(Get-ChildItem -LiteralPath $runtimeDirectory -Filter '*.dll' | Where-Object {
     ($_.Name -like 'System*.dll' -and $_.Name -notlike '*.Native.dll') -or $_.Name -eq 'mscorlib.dll' -or $_.Name -eq 'netstandard.dll'
 } | ForEach-Object { '/reference:' + $_.FullName })
-& $compiler /nologo /target:library /nostdlib+ /optimize+ "/out:$appDirectory\MajdataPreview.dll" @referenceArguments "/reference:$appDirectory\System.Drawing.Common.dll" (Join-Path $sourceDirectory 'PreviewBar.cs')
+$desktopDirectory = Join-Path $env:ProgramFiles 'dotnet\shared\Microsoft.WindowsDesktop.App\6.0.36'
+$desktopArguments = @('WindowsBase.dll','PresentationCore.dll','PresentationFramework.dll','System.Xaml.dll') | ForEach-Object { '/reference:' + (Join-Path $desktopDirectory $_) }
+& $compiler /nologo /target:library /nostdlib+ /optimize+ "/out:$appDirectory\MajdataPreview.dll" @referenceArguments @desktopArguments "/reference:$appDirectory\System.Drawing.Common.dll" (Join-Path $sourceDirectory 'PreviewBar.cs') (Join-Path $sourceDirectory 'EditorOptions.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Preview bar compilation failed.' }
 $dependencyPath = Join-Path $appDirectory 'MajdataEdit.deps.json'
 $dependencies = Get-Content -LiteralPath $dependencyPath -Raw | ConvertFrom-Json
@@ -37,7 +39,7 @@ $target | Add-Member -NotePropertyName 'MajdataPreview/1.0.0' -NotePropertyValue
 $dependencies.libraries | Add-Member -NotePropertyName 'MajdataPreview/1.0.0' -NotePropertyValue ([pscustomobject]@{type='project';serviceable=$false;sha512=''}) -Force
 $dependencies | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $dependencyPath -Encoding UTF8
 
-& $compiler /nologo /target:library /optimize+ "/out:$managedDirectory\MajdataMineRuntime.dll" "/reference:$managedDirectory\Assembly-CSharp.dll" "/reference:$managedDirectory\UnityEngine.CoreModule.dll" "/reference:$managedDirectory\UnityEngine.AnimationModule.dll" "/reference:$managedDirectory\netstandard.dll" (Join-Path $sourceDirectory 'MineRuntime.cs')
+& $compiler /nologo /target:library /optimize+ "/out:$managedDirectory\MajdataMineRuntime.dll" "/reference:$managedDirectory\Assembly-CSharp.dll" "/reference:$managedDirectory\UnityEngine.CoreModule.dll" "/reference:$managedDirectory\UnityEngine.AnimationModule.dll" "/reference:$managedDirectory\UnityEngine.UI.dll" "/reference:$managedDirectory\UnityEngine.UIModule.dll" "/reference:$managedDirectory\UnityEngine.TextRenderingModule.dll" "/reference:$managedDirectory\UnityEngine.SpriteMaskModule.dll" "/reference:$managedDirectory\UnityEngine.VideoModule.dll" "/reference:$managedDirectory\netstandard.dll" (Join-Path $sourceDirectory 'MineRuntime.cs') (Join-Path $sourceDirectory 'ViewerBackground.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Runtime compilation failed.' }
 & $compiler /nologo /target:exe /optimize+ "/out:$sourceDirectory\PatchMajdata.exe" "/reference:$sourceDirectory\Mono.Cecil.dll" (Join-Path $sourceDirectory 'PatchMajdata.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Patcher compilation failed.' }

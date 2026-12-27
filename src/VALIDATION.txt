@@ -1,4 +1,4 @@
-maidit-k v1.0.0 - validation
+maidit-k v1.0.1 - validation
 Validated against the supplied Majdata v4.3.1 build.
 
 Original archive SHA-256:
@@ -24,10 +24,10 @@ Original archive SHA-256:
   - Explicit per-segment timing is retained. Incomplete/invalid chain
     text safely falls back to the editor's existing single-line preview.
 
-41 real editor UI checks passed:
+73 real editor UI checks passed:
   - The actual editor starts and handles an empty-window resize.
   - The renamed maidit-k.exe launcher loads the editor and resources.
-  - The maidit-k v1.0.0 title is retained at startup and with all three
+  - The maidit-k v1.0.1 title is retained at startup and with all three
     normal/mine/mixed chart fixtures open.
   - Normal, mine-only, and mixed chart folders open with generated OGG
     audio using the editor's real initFromFile path.
@@ -37,9 +37,13 @@ Original archive SHA-256:
   - Pixel checks on the actual bitmap confirm decoded audio is gray
     with no green waveform pixels, and the screenshot's three chain
     spans appear on their own rows, with no extra destination span.
-  - Mine chain spans retain gray mine marker colors.
+  - Mine chain spans use the purple mine marker color, #B46BFF.
+  - The settings window shows both background dims and the window fill
+    option in English, Chinese, and Japanese, and saves them. Invalid
+    text keeps the old value, and old settings files still load.
+  - The request sent to the viewer carries both new settings.
 
-132 Unity player integration checks passed with Direct3D 11 enabled:
+249 Unity player integration checks passed with Direct3D 11 enabled:
   - All mine objects load and use mine sprites and guides.
   - Mine taps, forced stars, slide heads, and holds use the existing hit
     effect manager, including break effects for break mines.
@@ -55,6 +59,17 @@ Original archive SHA-256:
   - Three passes cover smooth tracing, stepped tracing, and a direct
     seek beyond the chart. Final cumulative autoplay counts match totals:
       TAP 36/36, HOLD 6/6, SLIDE 15/15, TOUCH 3/3, BREAK 12/12.
+  - With the window fill on, video and image backgrounds cover wide,
+    square, tall, and ultra-wide windows, with the inside and outside
+    dims applied to their own areas. Pause and continue keep the look.
+  - During the opening, charts with both a cover and a video show the
+    cover outside the circle, and the opening stays inside it.
+  - The opening ends with the original closing circle. A cover fades to
+    black before its video starts; without a video it stays.
+  - Neighbouring touch holds show their own timer rings.
+  - The moving star of a later slide lies on top of earlier ones.
+  - With it off, the area outside the circle stays black.
+  - The score and time text stays white with a black outline.
   - No exceptions were logged during the final run.
 
 The ready-to-run application contains no verification hooks or assemblies.

@@ -1,16 +1,18 @@
-# maidit-k v1.0.0 source
+# maidit-k v1.0.1 source
 
-maidit-k is kioesac's personal version of Majdata v4.3.1, adding mine notes and individual slide chain duration previews. See the [project README](../README.md) for downloads and features, and `../about-this.txt`, `../update-log.txt`, `../MINE-NOTES.txt`, and `../PREVIEW-BAR.txt` for credits and usage.
+maidit-k is kioesac's personal version of Majdata v4.3.1, adding mine notes, individual slide chain duration previews, and viewer background settings. See the [project README](../README.md) for downloads and features, and `../update-log.txt`, `../MINE-NOTES.txt`, and `../PREVIEW-BAR.txt` for credits and usage.
 
 This folder contains the source for all maidit-k changes to the supplied compiled editor and viewer. The unmodified Majdata application and old update archives are not included.
 
-- `PatchMajdata.cs`: applies editor/viewer assembly edits for mine parsing, independent flags, sounds, visual hooks, waveform drawing, and the maidit-k title.
-- `MineRuntime.cs`: mine appearance, guides, normal hit effects, completion, cleanup, and autoplay counting. Slide tracing and hold glow use the viewer's existing animation.
+- `PatchMajdata.cs`: applies editor/viewer assembly edits for mine parsing, independent flags, sounds, visual hooks, waveform drawing, the background settings, and the maidit-k title.
+- `MineRuntime.cs`: mine appearance, guides, normal hit effects, completion, cleanup, and autoplay counting. Also the separate timer rings of touch holds and the order of moving slide stars. Slide tracing and hold glow use the viewer's existing animation.
 - `PreviewBar.cs`: gray audio waveform and individual slide chain duration spans. Shared timing uses the prefab child counts captured from this viewer.
+- `EditorOptions.cs`: the settings window rows for `Video fills whole window`, `Background Dim (inside)`, and `Background Dim (outside)`. Compiled into `MajdataPreview.dll`.
+- `ViewerBackground.cs`: the window fill, inside and outside dims, and the black outline on the score and time text. Compiled into `MajdataMineRuntime.dll`.
 - `Build.ps1`: compiles these components and applies the patch to the exact unmodified v4.3.1 input assemblies.
 - `VerifyEditor.cs`: parser, sound, JSON, JIT, waveform color, and chain timing regression checks.
-- `VerifyEditorUi.cs` and `Verify-EditorUi.ps1`: test the renamed launcher, title, chart opening, audio, waveform pixels, segment rows, switching, resizing, and zoom in a temporary copy.
-- `VerifyViewer.cs` and `Verify-Viewer.ps1`: test mine effects, smooth/stepped tracing, chain completion, counts, and seeking in a temporary Unity copy.
+- `VerifyEditorUi.cs` and `Verify-EditorUi.ps1`: test the renamed launcher, title, chart opening, audio, waveform pixels, segment rows, switching, resizing, zoom, and the settings window in a temporary copy.
+- `VerifyViewer.cs` and `Verify-Viewer.ps1`: test mine effects, smooth/stepped tracing, chain completion, counts, seeking, window fill, dims, and text outline in a temporary Unity copy.
 - `Mono.Cecil.dll`: Mono.Cecil 0.11.6, used only for building and verification; see `LICENSE_Mono.Cecil.txt`.
 - `VALIDATION.txt`: validation results and practical limits.
 
@@ -47,6 +49,6 @@ Run the UI and viewer checks sequentially. Test copies, charts, logs, and captur
 
 Original editor and viewer by [LingFeng-bbben and contributors](https://github.com/LingFeng-bbben/MajdataView), with [MajdataEdit](https://github.com/LingFeng-bbben/MajdataEdit).
 
-Mine syntax, PNG artwork, and preview style follow [Susuy0725/web-mai-chart-x](https://github.com/Susuy0725/web-mai-chart-x), reference commit `3abe02584637f6b40dc1df8b190df89265d65648`.
+Mine syntax, PNG artwork, and preview style follow [Susuy0725/web-mai-chart-x](https://github.com/Susuy0725/web-mai-chart-x), reference commit `3abe02584637f6b40dc1df8b190df89265d65648`. The mine PNGs were recolored to `#B46BFF` for maidit-k v1.0.1, except `hold_mine_on.png` and `hold_break_mine_on.png`.
 
-New source here is GPL-3.0-or-later. The application folder includes `LICENSE`, `LICENSE_MajdataEdit`, and `LICENSE_web-mai-chart-x`; keep the upstream credits and licenses.
+New source here is GPL-3.0-or-later. The application folder includes `LICENSE`, the same GPL-3.0 text MajdataEdit and Web Mai Chart X use; keep it and the upstream credits.

@@ -206,8 +206,8 @@ internal static class VerifyEditor
         object pen = Activator.CreateInstance(penType,new[] {pink});
         object mineNote = Notes(patched.Parse("1m-5[4:1]"))[0];
         waveColor.Invoke(null,new[] {pen,pink,mineNote,(object)false});
-        object gray = penType.GetProperty("Color").GetValue(pen);
-        Check((byte)colorType.GetProperty("R").GetValue(gray) == 115,"mine head has gray waveform marker");
+        object purple = penType.GetProperty("Color").GetValue(pen);
+        Check((byte)colorType.GetProperty("R").GetValue(purple) == 180 && (byte)colorType.GetProperty("G").GetValue(purple) == 107 && (byte)colorType.GetProperty("B").GetValue(purple) == 255,"mine head has purple waveform marker");
         waveColor.Invoke(null,new[] {pen,pink,mineNote,(object)true});
         Check(penType.GetProperty("Color").GetValue(pen).Equals(pink),"normal path retains waveform color after mine head");
         ((IDisposable)pen).Dispose();

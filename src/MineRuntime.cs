@@ -144,8 +144,22 @@ public static class MajdataMineRuntime
         firework.transform.position = drop.transform.position;
     }
 
+    // All moving stars share one layer, so overlapping ones cover each other at random; follow the order of
+    // their slides instead. Slides count up from -10000, and the other notes use layers up to 2.
+    private static void LayerStar(GameObject star, int slideLayer)
+    {
+        star.GetComponent<SpriteRenderer>().sortingOrder = Mathf.Min(slideLayer + 10003, short.MaxValue);
+    }
+
     public static void AfterStart(NoteDrop drop)
     {
+        // Every touch hold has a mask for its timer ring, which would also hide the rings next to it.
+        TouchHoldDrop touchHold = drop as TouchHoldDrop;
+        if (touchHold != null) ViewerBackground.Limit(touchHold.mask, touchHold.fans[5].GetComponent<SpriteRenderer>());
+        SlideDrop slide = drop as SlideDrop;
+        if (slide != null) LayerStar(slide.star_slide, slide.sortIndex);
+        WifiDrop wifi = drop as WifiDrop;
+        if (wifi != null) foreach (GameObject movingStar in Private<GameObject[]>(wifi, "star_slide")) LayerStar(movingStar, wifi.sortIndex);
         MineState state;
         if (!States.TryGetValue(drop, out state)) return;
         TapDrop tap = drop as TapDrop;
