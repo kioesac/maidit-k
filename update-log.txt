@@ -29,38 +29,32 @@ Removed
   - The Graphify and git files from the download ZIP.
 
 v1.0.0 - Mine Notes & Slide Chain Preview
-First maidit-k release, based on the original Majdata v4.3.1.
+This is the first maidit-k release. It is based on Majdata v4.3.1.
 
-Mine notes
-  - Added the lowercase m modifier for taps, holds, touches, touch holds,
-    stars, slide paths, slide chains, and wifi slides.
-  - Slide path modifiers work immediately before or after duration
-    brackets, across the supported slide shapes and duration formats.
-  - Mine flags for star heads and slide paths remain independent.
-  - Added mine artwork, guides, and gray note markers in the preview bar.
-  - Mines use normal visual hit effects, hold glow, touch effects, and
-    slide completion judgments while retaining their mine appearance.
-  - Mine slides and wifi use normal smooth or stepped tracing. Chain
-    segments disappear at their individual ends and count correctly.
-  - Kept answer ticks and suppressed ordinary hit sounds for mine parts.
+New
+  - Mine notes. Add a lowercase m to turn a tap, hold, touch, touch hold,
+    star, slide, slide chain, or wifi slide into a mine.
+  - For slides, put the m right before or right after the duration
+    brackets, like 1-5m[4:1] or 1-5[4:1]m. The star and the slide can be
+    mines separately, so 1m-5[4:1] is a mine star with a normal slide.
+  - Mines have their own artwork and gray markers in the preview bar.
+    They keep the normal hit effects, hold glow, and slide animation.
+  - Mines play the answer sound but not the normal hit sounds.
+  - Each part of a slide chain shows its own duration in the preview bar,
+    on the row of its starting button. This works when the parts share
+    one duration and when each part has its own.
 
-Preview bar
-  - Changed the green audio waveform to muted gray.
-  - Each slide chain segment now shows its own duration span on the row
-    for its starting button.
-  - Supports shared chain durations and explicit per-segment durations,
-    for ordinary and mine slides. Shared timing follows this viewer.
+Changed
+  - The audio waveform is gray instead of green.
+  - The program and its window title are named maidit-k.
 
-Fixes and packaging
-  - Fixed the invalid IL error when opening charts or redrawing the
-    waveform, including resize and zoom.
-  - Fixed mine completion, cleanup after seeking, and autoplay counts.
-  - Named the project maidit-k, starting at v1.0.0, with a matching
-    launcher and editor title.
-  - Included credits, licenses, syntax notes, source, and rebuild steps.
-  - Consolidated the release into one folder and one ZIP.
-  - Added a repository README, upload exclusions, portable build/test
-    paths, and a Graphify map of the custom source.
+Fixed
+  - The waveform no longer causes an error when you open a chart, resize
+    the window, or zoom.
+  - Mines finish and count correctly.
+  - The viewer clears old mines when you jump to another part of the
+    chart.
 
-This release provides autoplay preview. Interactive mine avoidance/input
-judgment has not been added.
+Limits
+  - The viewer plays charts automatically. It does not judge input, so
+    you cannot practice avoiding mines in it.
