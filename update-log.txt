@@ -1,5 +1,42 @@
 maidit-k - update log
 
+v1.0.2 - Scrolling Preview & Syntax Check
+
+New
+  - The viewer shows the notes while you scroll or drag the waveform,
+    forward and backward, without pressing play. Ctrl+click in the chart
+    text shows that moment too.
+  - Syntax check. The window counts broken notes while you type. Click
+    the count, or open Tools > Syntax Check, to see each problem with
+    its line and the broken text, like: Line 4: missing "]" in 5h[4:1
+    Double-click a problem to select its text.
+  - Make Mine. Select notes and press Ctrl+M to turn them into mines.
+    Press it again to turn them back. A slide changes both its star and
+    its path. It is also in the Edit menu. You can change the key with
+    MineKey in EditorSetting.json.
+  - One-click update. When "Check For Updates" finds a new maidit-k
+    release, it can download and install it, then open maidit-k again.
+    Settings and charts stay. Replaced files go to previous-version.
+
+Changed
+  - "Check For Updates" looks for new maidit-k releases.
+  - Messages that were always in Chinese now follow the app's language.
+
+Fixed
+  - The preview no longer runs ahead of the music when you start or
+    resume playing.
+  - Jumping in an .mp3 file lands on the exact position.
+  - On charts with a video, the cover fades to black before the video
+    starts, even when the video loads slowly.
+  - "Check For Updates" works again after a check without internet.
+  - Notes already on their way when you start in the middle of a chart
+    show their guide rings.
+  - The three stars of a wifi slide keep one order instead of flickering.
+
+Removed
+  - The warning about music that is not 44100Hz.
+  - The "GitHub" menu.
+
 v1.0.1 - Window Background & Purple Mines
 
 New

@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Connects the editor window to the added features: scrolling the viewer, the syntax check and mine marks.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Reflection;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Newtonsoft.Json;
+using Un4seen.Bass;
+using WPFLocalizeExtension.Engine;
+
+public static class MajdataEditorHooks
+{
+    private const int Playing = 0, Stopped = 1, Scrub = 6;
+    private static readonly HttpClient Client = new HttpClient();
+    private static readonly AutoResetEvent Signal = new AutoResetEvent(false);
+    private static readonly object Sending = new object();
+    private static string Pending;
+    private static bool Queued, ChartChanged;
+
+    // The window's members are private, so they are reached by name.
+    private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+    private static object Get(object target, string name) { return target.GetType().GetField(name, Any).GetValue(target); }
+    private static void Set(object target, string name, object value) { target.GetType().GetField(name, Any).SetValue(target, value); }
+    private static object Call(object target, string name) { return target.GetType().GetMethod(name, Any, Type.EmptyTypes).Invoke(target, null); }
+    private static string ChartText(Window editor) { return (string)Call(editor, "GetRawFumenText"); }
+
+    public static void Loaded(Window editor)
+    {
+        MajdataText.Translate(editor);
+        MenuItem edit = (MenuItem)editor.FindName("MenuEdit");
+        // WPF can raise Loaded again on the same window, for example after a theme change.
+        if (edit.Tag != null) return;
+        edit.Tag = "maidit-k";
+
+        Menu menu = (Menu)edit.Parent;
+        menu.Items.Remove(menu.Items.OfType<MenuItem>().Single(item => "GitHub".Equals(item.Header)));
+
+        RichTextBox box = (RichTextBox)editor.FindName("FumenContent");
+        string key = (string)Get(Get(editor, "editorSetting"), "MineKey");
+        RoutedUICommand mine = new RoutedUICommand();
+        box.CommandBindings.Add(new CommandBinding(mine, (sender, e) => ToggleMine(box)));
+        box.InputBindings.Add(new InputBinding(mine, (InputGesture)new KeyGestureConverter().ConvertFromString(key)));
+        MenuItem mineItem = new MenuItem { InputGestureText = key };
+        mineItem.Click += (sender, e) => ToggleMine(box);
+        edit.Items.Insert(edit.Items.IndexOf(edit.Items.OfType<Separator>().First()), mineItem);
+
+        MenuItem muri = (MenuItem)editor.FindName("MenuMuriCheck"), tools = (MenuItem)muri.Parent;
+        MenuItem syntaxItem = new MenuItem();
+        syntaxItem.Click += (sender, e) => ShowSyntax(editor, box);
+        tools.Items.Add(syntaxItem);
+
+        TextBox offset = (TextBox)editor.FindName("OffsetTextBox");
+        Label errors = new Label {
+            HorizontalAlignment = HorizontalAlignment.Left, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 95, 0, 0), Padding = new Thickness(0), Width = 105, Foreground = Brushes.LightCoral, Cursor = Cursors.Hand };
+        errors.MouseLeftButtonUp += (sender, e) => ShowSyntax(editor, box);
+        // Directly under the line number.
+        Label line = (Label)editor.FindName("NoteNowText");
+        Grid.SetRow(errors, Grid.GetRow(line));
+        Grid.SetColumnSpan(errors, Grid.GetColumnSpan(line));
+        Grid grid = (Grid)line.Parent;
+        grid.Children.Insert(grid.Children.IndexOf(line) + 1, errors);
+        DispatcherTimer check = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        Action count = () => {
+            check.Stop();
+            int found = MajdataSyntaxChecker.Check(ChartText(editor)).Count(problem => !problem.IsWarning);
+            errors.Content = found == 0 ? null : string.Format(MajdataText.Get("ErrorCount"), found);
+        };
+        check.Tick += (sender, e) => count();
+        box.TextChanged += (sender, e) => { ChartChanged = true; check.Stop(); check.Start(); };
+        offset.TextChanged += (sender, e) => ChartChanged = true;
+
+        Action translate = () => {
+            mineItem.Header = MajdataText.Get("ToggleMine");
+            syntaxItem.Header = MajdataText.Get("SyntaxCheck");
+        };
+        // The language can change while the program runs.
+        edit.SubmenuOpened += (sender, e) => translate();
+        tools.SubmenuOpened += (sender, e) => { translate(); syntaxItem.IsEnabled = muri.IsEnabled; };
+        translate();
+
+        new Thread(() => Send(editor)) { IsBackground = true }.Start();
+    }
+
+    private static void ToggleMine(RichTextBox box)
+    {
+        TextSelection notes = box.Selection;
+        // Replacing a selection that ends after the last line would add an empty line.
+        notes.Select(notes.Start.GetInsertionPosition(LogicalDirection.Forward), notes.End.GetInsertionPosition(LogicalDirection.Backward));
+        if (notes.IsEmpty) return;
+        TextPointer begin = box.Document.ContentStart;
+        string chart = new TextRange(begin, box.Document.ContentEnd).Text;
+        string result = MajdataMineToggle.Toggle(chart, new TextRange(begin, notes.Start).Text.Length, notes.Text.Length);
+        if (result != notes.Text) notes.Text = result;
+    }
+
+    private static void ShowSyntax(Window editor, RichTextBox box)
+    {
+        MajdataSyntaxWindow.Show(editor, () => ChartText(editor), MajdataText.Language, (start, length) => {
+            TextPointer from = At(box, start);
+            box.Selection.Select(from, At(box, start + length));
+            box.ScrollToVerticalOffset(box.VerticalOffset + from.GetCharacterRect(LogicalDirection.Forward).Top - box.ActualHeight / 2);
+            editor.Activate();
+            box.Focus();
+        });
+    }
+
+    // Finds the place after a number of characters, counted like the chart text.
+    private static TextPointer At(RichTextBox box, int characters)
+    {
+        TextPointer start = box.Document.ContentStart;
+        int low = 0, high = start.GetOffsetToPosition(box.Document.ContentEnd);
+        while (low < high)
+        {
+            int middle = (low + high) / 2;
+            if (new TextRange(start, start.GetPositionAtOffset(middle)).Text.Replace("\r", "").Length < characters) low = middle + 1;
+            else high = middle;
+        }
+        return start.GetPositionAtOffset(low).GetInsertionPosition(LogicalDirection.Forward);
+    }
+
+    // Called after every move of the music position. Waiting for the current action skips the half-open chart while a file loads.
+    public static void Moved(Window editor)
+    {
+        if (Queued) return;
+        Queued = true;
+        editor.Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => {
+            Queued = false;
+            string folder = (string)Get(editor, "maidataDir");
+            if ((bool)Get(editor, "isPlaying") || (int)Get(editor, "selectedDifficulty") < 0 || folder == "") return;
+            string path = folder + "/majdata.json";
+            if (ChartChanged && !WriteChart(editor, path)) return;
+            object setting = Get(editor, "editorSetting");
+            int music = (int)Get(editor, "bgmStream");
+            Interlocked.Exchange(ref Pending, JsonConvert.SerializeObject(new Dictionary<string, object> {
+                { "control", Scrub }, { "jsonPath", path },
+                { "startTime", (float)Bass.BASS_ChannelBytes2Seconds(music, Bass.BASS_ChannelGetPosition(music)) },
+                { "audioSpeed", editor.GetType().GetMethod("GetPlaybackSpeed", Any).Invoke(editor, null) },
+                { "noteSpeed", Get(setting, "playSpeed") }, { "touchSpeed", Get(setting, "touchSpeed") },
+                { "smoothSlideAnime", Get(setting, "SmoothSlideAnime") }, { "comboStatusType", Get(setting, "comboStatusType") },
+                { "backgroundCover", Get(setting, "backgroundCover") }, { "backgroundCoverOutside", Get(setting, "backgroundCoverOutside") },
+                { "videoFillsWindow", Get(setting, "videoFillsWindow") } }));
+            // The next start must first clear the viewer, exactly as it does after playing.
+            SetState(editor, Playing);
+            Signal.Set();
+        }));
+    }
+
+    // Called after the app picks its language.
+    // The sound starts tens of milliseconds after BASS is told to play. A clock read before that puts the picture ahead.
+    public static DateTime MusicClock(Window editor)
+    {
+        int music = (int)Get(editor, "bgmStream");
+        long position = Bass.BASS_ChannelGetPosition(music);
+        DateTime limit = DateTime.Now.AddSeconds(.2);
+        while (Bass.BASS_ChannelGetPosition(music) == position && DateTime.Now < limit) Thread.Sleep(1);
+        return DateTime.Now;
+    }
+
+    public static void LanguageChanged() { MajdataText.Language = LocalizeDictionary.Instance.Culture.Name; }
+
+    private static void SetState(Window editor, int state)
+    {
+        Set(editor, "lastEditorState", Enum.ToObject(editor.GetType().GetField("lastEditorState", Any).FieldType, state));
+    }
+
+    private static bool WriteChart(Window editor, string path)
+    {
+        Assembly assembly = editor.GetType().Assembly;
+        Type process = assembly.GetType("MajdataEdit.SimaiProcess");
+        int difficulty = (int)Get(editor, "selectedDifficulty");
+        process.GetMethod("Serialize", new[] { typeof(string), typeof(long) }).Invoke(null, new object[] { ChartText(editor), 0L });
+        object chart = Activator.CreateInstance(assembly.GetType("MajdataEdit.Majson"), true);
+        IList timings = (IList)Get(chart, "timingList");
+        foreach (object timing in (IEnumerable)process.GetField("notelist", Any).GetValue(null))
+        {
+            Set(timing, "noteList", Call(timing, "getNotes"));
+            timings.Add(timing);
+        }
+        foreach (string name in new[] { "title", "artist", "designer" }) Set(chart, name, process.GetField(name, Any).GetValue(null));
+        Set(chart, "level", ((string[])process.GetField("levels", Any).GetValue(null))[difficulty]);
+        Set(chart, "difficulty", process.GetMethod("GetDifficultyText", Any).Invoke(null, new object[] { difficulty }));
+        Set(chart, "diffNum", difficulty);
+        try
+        {
+            // The viewer may still be reading the previous file.
+            lock (Sending) File.WriteAllText(path, JsonConvert.SerializeObject(chart));
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return false; }
+        ChartChanged = false;
+        return true;
+    }
+
+    // Only the newest position is sent, so the viewer never falls behind a fast scroll.
+    private static void Send(Window editor)
+    {
+        while (Signal.WaitOne())
+            lock (Sending)
+            {
+                string request = Interlocked.Exchange(ref Pending, null);
+                if (request == null) continue;
+                try { Client.PostAsync("http://localhost:8013/", new StringContent(request)).GetAwaiter().GetResult().Dispose(); }
+                // Without a viewer there is nothing to clear before the next start.
+                catch (HttpRequestException) { SetState(editor, Stopped); }
+            }
+    }
+
+    // Every other request waits for a scroll that is on its way and drops one that is not sent yet.
+    public static void BeforeRequest()
+    {
+        lock (Sending) Interlocked.Exchange(ref Pending, null);
+    }
+}

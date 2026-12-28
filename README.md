@@ -1,17 +1,21 @@
 # maidit-k
 
-maidit-k is kioesac's customized version of Majdata v4.3.1, a chart editor and viewer for maimai charts. It adds mine notes, a clearer slide preview, and a background that can fill the whole viewer window. It is free to use.
+maidit-k is kioesac's customized version of Majdata v4.3.1, a chart editor and viewer for maimai charts. It adds mine notes, a preview that follows your scrolling, a syntax check, and a background that can fill the whole viewer window. It is free to use.
 
-The current version is v1.0.1. The [update log](update-log.txt) lists what changed.
+The current version is v1.0.2. The [update log](update-log.txt) lists what changed.
 
 ## Download
 
 1. Install the [.NET 6 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/6.0) for Windows if you do not have it.
-2. Download [maidit-k-v1.0.1.zip](https://github.com/kioesac/maidit-k/releases/download/v1.0.1/maidit-k-v1.0.1.zip).
+2. Download [maidit-k-v1.0.2.zip](https://github.com/kioesac/maidit-k/releases/download/v1.0.2/maidit-k-v1.0.2.zip).
 3. Extract the whole folder and keep its files together.
 4. Run `maidit-k.exe`.
 
 This repository holds only the source, artwork, and documentation. You need the ZIP to run the program.
+
+### Updating
+
+"Check For Updates" downloads and installs a new release for you, then opens maidit-k again. This works from v1.0.2 on. Your settings and charts stay. The replaced files, such as skins you changed, go to the `previous-version` folder until the next update.
 
 ## What it adds to Majdata
 
@@ -27,7 +31,23 @@ Add a lowercase `m` to turn a note into a mine. This works for taps, holds, touc
 1-5m[4:1]       Same as the line above
 ```
 
+Select notes and press Ctrl+M to turn them into mines, and press it again to turn them back. To use another key, change `MineKey` in `EditorSetting.json` and restart maidit-k.
+
 [MINE-NOTES.txt](MINE-NOTES.txt) has the full syntax.
+
+### Scrolling preview
+
+Scroll or drag the waveform and the viewer shows the notes at that moment, without pressing play. Ctrl+click in the chart text does the same.
+
+### Syntax check
+
+The editor counts broken notes while you type. Click the count, or open Tools > Syntax Check, to see what is wrong and on which line:
+
+```text
+Line 4: missing "]" in 5h[4:1
+```
+
+Double-click a problem to select its text in the chart.
 
 ### Viewer background
 
@@ -47,6 +67,7 @@ The audio waveform is gray. Each part of a slide chain shows its own duration on
 
 - Touch holds next to each other each show their own timer ring.
 - The moving star of a later slide stays on top of earlier ones.
+- The notes start together with the music, and jumps in `.mp3` files are exact.
 
 ## Limits
 
@@ -56,7 +77,7 @@ The viewer plays charts automatically. It does not judge input, so you cannot pr
 
 The changes are in [src/](src/). They patch the compiled Majdata v4.3.1 files, so this repository does not contain the full Majdata source. [src/README.md](src/README.md) explains how to build and test them.
 
-v1.0.1 passed 1,274 editor checks, 73 editor window checks, and 249 viewer checks. [src/VALIDATION.txt](src/VALIDATION.txt) lists what they cover.
+v1.0.2 passed its editor, syntax, editor window, and viewer checks. [src/VALIDATION.txt](src/VALIDATION.txt) lists what they cover.
 
 The repository also has a [code map](https://github.com/kioesac/maidit-k/blob/main/graphify-out/GRAPH_REPORT.md) made with Graphify. The ZIP does not include it.
 

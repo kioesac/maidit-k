@@ -1,4 +1,4 @@
-maidit-k v1.0.1 - validation
+maidit-k v1.0.2 - validation
 Validated against the supplied Majdata v4.3.1 build.
 
 Original archive SHA-256:
@@ -24,10 +24,27 @@ Original archive SHA-256:
   - Explicit per-segment timing is retained. Incomplete/invalid chain
     text safely falls back to the editor's existing single-line preview.
 
-73 real editor UI checks passed:
+82638 mine shortcut and wording checks passed:
+  - Every note form turns into a mine and back without other changes.
+  - Every message has English, Chinese, and Japanese wording.
+
+96077 syntax checks passed:
+  - Each kind of mistake is reported with its line and broken text.
+  - 24027 valid notes give no error, and 40000 random edits are compared
+    with the parser of the app.
+
+16 update checks passed:
+  - Damaged, incomplete, foreign, and unsafe downloads are refused.
+  - Cancel stops a stuck download.
+  - Installing keeps the settings and charts. When a file cannot be
+    replaced, every file goes back to the old version.
+  - Outside these checks, a copy of the app updated itself from a local
+    stand-in for GitHub and opened again.
+
+105 real editor UI checks passed:
   - The actual editor starts and handles an empty-window resize.
   - The renamed maidit-k.exe launcher loads the editor and resources.
-  - The maidit-k v1.0.1 title is retained at startup and with all three
+  - The maidit-k v1.0.2 title is retained at startup and with all three
     normal/mine/mixed chart fixtures open.
   - Normal, mine-only, and mixed chart folders open with generated OGG
     audio using the editor's real initFromFile path.
@@ -42,8 +59,17 @@ Original archive SHA-256:
     option in English, Chinese, and Japanese, and saves them. Invalid
     text keeps the old value, and old settings files still load.
   - The request sent to the viewer carries both new settings.
+  - Scrolling sends the newest position to a stand-in viewer, and a slow
+    viewer does not slow down the editor.
+  - Start, pause, resume, and stop reach the viewer in the right order,
+    and its clock agrees with the music within 15 ms.
+  - A 48000Hz chart opens without a warning. An .mp3 file without length
+    information is scanned to its real length.
+  - The mine key, the Edit and Tools menu items, and the syntax window
+    work on a real chart.
 
-249 Unity player integration checks passed with Direct3D 11 enabled:
+About 2600 Unity player integration checks passed with Direct3D 11
+enabled (some run once per frame, so the number varies):
   - All mine objects load and use mine sprites and guides.
   - Mine taps, forced stars, slide heads, and holds use the existing hit
     effect manager, including break effects for break mines.
@@ -65,11 +91,20 @@ Original archive SHA-256:
   - During the opening, charts with both a cover and a video show the
     cover outside the circle, and the opening stays inside it.
   - The opening ends with the original closing circle. A cover fades to
-    black before its video starts; without a video it stays.
+    black before its video starts, also when the opening runs late;
+    without a video it stays.
   - Neighbouring touch holds show their own timer rings.
-  - The moving star of a later slide lies on top of earlier ones.
+  - The moving star of a later slide lies on top of earlier ones, and
+    the three stars of a wifi keep one order.
   - With it off, the area outside the circle stays black.
   - The score and time text stays white with a black outline.
+  - Scrubbing shows the same notes, positions, sprites, layers, counts,
+    and picture as a play paused at the same time, at 48 times with
+    smooth and stepped tracing, forward and backward. The glow of holds
+    is compared by position only, as it moves by itself, and star heads
+    may be one frame off in their turn.
+  - Scrubbing leaves no blank frame and no extra objects behind, and
+    works from a fresh viewer, after Stop, after Pause, and while playing.
   - No exceptions were logged during the final run.
 
 The ready-to-run application contains no verification hooks or assemblies.

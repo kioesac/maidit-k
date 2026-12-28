@@ -1,7 +1,11 @@
-maidit-k v1.0.1 - MINE NOTES
+maidit-k v1.0.2 - MINE NOTES
 
 Start maidit-k.exe in this folder and use the normal chart editor.
 Add a lowercase m to a note to make it a mine.
+
+To change many notes, select them and press Ctrl+M, or use Edit > Make
+Mine. If every selected note is already a mine, this turns them back.
+A slide changes both its star and its path.
 
 For any slide shape, put m immediately before or immediately after its
 duration brackets [...]. Both placements mark the slide path as a mine.

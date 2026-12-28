@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Builds maidit-k v1.0.1 from the supplied Majdata v4.3.1 assemblies.
+// Builds maidit-k v1.0.2 from the supplied Majdata v4.3.1 assemblies.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -9,6 +9,7 @@ using Mono.Cecil.Cil;
 
 internal static class PatchMajdata
 {
+    private const string Version = "1.0.2";
     private static ModuleDefinition Module;
     private static TypeDefinition Note;
 
@@ -215,11 +216,120 @@ internal static class PatchMajdata
             Instruction.Create(OpCodes.Stfld,Field(request,field.Name)) }).ToArray());
     }
 
+    private static void PatchTiming(ModuleDefinition preview)
+    {
+        TypeDefinition window = Type("MainWindow");
+        // Without BASS_STREAM_PRESCAN, jumps in an .mp3 file land up to tens of milliseconds away.
+        MethodDefinition open = Method(window,"initFromFile");
+        open.Body.Instructions.Single(i => i.OpCode == OpCodes.Ldc_I4 && (int)i.Operand == 0x200000).Operand = 0x220000;
+        // Skip the 44100Hz warning: it compares the rate and then jumps over the message.
+        Instruction rate = open.Body.Instructions.Single(i => i.OpCode == OpCodes.Ldc_I4 && (int)i.Operand == 44100);
+        rate.Next.OpCode = OpCodes.Br;
+        rate.OpCode = OpCodes.Pop;
+        rate.Operand = null;
+
+        // Read the clock together with the music position, once the music moves. The other modes use a planned start time.
+        MethodReference clock = Module.ImportReference(Method(preview.Types.Single(t => t.Name == "MajdataEditorHooks"),"MusicClock"));
+        MethodDefinition send = AllTypes().SelectMany(t => t.Methods).Single(m => m.Name == "<sendRequestRun>b__0");
+        FieldReference request = (FieldReference)send.Body.Instructions.First(i => i.Operand is FieldReference && ((FieldReference)i.Operand).Name == "request").Operand;
+        FieldReference startAt = (FieldReference)send.Body.Instructions.First(i => i.OpCode == OpCodes.Ldflda).Operand;
+        FieldReference owner = (FieldReference)send.Body.Instructions.First(i => i.Operand is FieldReference && ((FieldReference)i.Operand).Name == "<>4__this").Operand;
+        Instruction first = send.Body.Instructions[0];
+        InsertBefore(send,first,new[] {
+            Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,request),Instruction.Create(OpCodes.Ldfld,Field(Type("EditRequestjson"),"control")),Instruction.Create(OpCodes.Brtrue,first),
+            Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,owner),Instruction.Create(OpCodes.Call,clock),Instruction.Create(OpCodes.Stfld,startAt) });
+        MethodDefinition resume = Method(window,"sendRequestContinue");
+        InsertBefore(resume,resume.Body.Instructions[0],new[] {Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Call,clock),Instruction.Create(OpCodes.Starg,resume.Parameters[0])});
+    }
+
+    private static void PatchUpdates(ModuleDefinition preview)
+    {
+        TypeDefinition window = Type("MainWindow");
+        Method(window,"CheckUpdate").Body.Instructions.Single(i => i.OpCode == OpCodes.Ldstr && ((string)i.Operand).Contains("api.github.com")).Operand = "https://api.github.com/repos/kioesac/maidit-k/releases/latest";
+        // Yes installs the new version instead of opening its page.
+        MethodDefinition answer = window.Methods.Single(m => m.Name.Contains("requestHandler"));
+        Instruction open = answer.Body.Instructions.Single(i => i.Operand is MethodReference && ((MethodReference)i.Operand).FullName.Contains("Process::Start("));
+        InsertBefore(answer,open,new[] {Instruction.Create(OpCodes.Ldarg_0)});
+        open.Operand = Module.ImportReference(Method(preview.Types.Single(t => t.Name == "MajdataUpdater"),"Start"));
+        // A failed check kept the lock, so every later check did nothing.
+        MethodDefinition check = Method(window,"CheckUpdate");
+        InsertBefore(check,check.Body.ExceptionHandlers.Single().HandlerStart.Next,new[] {Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldc_I4_0),Instruction.Create(OpCodes.Stfld,Field(window,"UpdateCheckLock"))});
+        // The assembly keeps its 4.3.1 identity for its resources, so the release version is set here.
+        MethodDefinition constructor = Method(window,".cctor");
+        Instruction store = constructor.Body.Instructions.First(i => i.OpCode == OpCodes.Stsfld);
+        while (constructor.Body.Instructions[0] != store) constructor.Body.Instructions.RemoveAt(0);
+        constructor.Body.Instructions.Insert(0,Instruction.Create(OpCodes.Ldstr,"v" + Version));
+    }
+
+    private static void PatchHooks(ModuleDefinition preview)
+    {
+        TypeDefinition window = Type("MainWindow"), setting = Type("EditorSetting"), hooks = preview.Types.Single(t => t.Name == "MajdataEditorHooks");
+        MethodDefinition constructor = setting.Methods.Single(m => m.IsConstructor);
+        InsertBefore(constructor,constructor.Body.Instructions[0],new[] {
+            Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldstr,"Ctrl+M"),Instruction.Create(OpCodes.Stfld,AddField(setting,"MineKey",Module.TypeSystem.String)) });
+        MethodDefinition loaded = Method(window,"Window_Loaded");
+        Instruction settings = loaded.Body.Instructions.Single(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "ReadEditorSetting");
+        InsertBefore(loaded,settings.Next,new[] {Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Call,Module.ImportReference(Method(hooks,"Loaded")))});
+        // Moving the music also moves the viewer, which no longer has to be stopped first.
+        MethodDefinition move = Method(window,"SetBgmPosition");
+        Instruction jump = move.Body.Instructions.Single(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "sendRequestStop").Next.Next;
+        while (move.Body.Instructions[0] != jump) move.Body.Instructions.RemoveAt(0);
+        BeforeReturns(move,() => new[] {Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Call,Module.ImportReference(Method(hooks,"Moved")))});
+        MethodDefinition post = Method(Type("WebControl"),"RequestPOST");
+        InsertBefore(post,post.Body.Instructions[0],new[] {Instruction.Create(OpCodes.Call,Module.ImportReference(Method(hooks,"BeforeRequest")))});
+    }
+
+    private static void PatchTexts(ModuleDefinition preview)
+    {
+        TypeDefinition texts = preview.Types.Single(t => t.Name == "MajdataText");
+        MethodReference get = Module.ImportReference(Method(texts,"Get"));
+        Dictionary<string,string> chinese = new Dictionary<string,string> {
+            {"发生错误","UnhandledErrorTitle"}, {"在maidata.txt第","ReadErrorBeforeLine"}, {"行:\n","ReadErrorAfterLine"}, {"读取谱面时出现错误","ReadErrorTitle"},
+            {"mp3/ogg解码失败。\nMP3/OGG Decode fail.\n","DecodeFailed"}, {"图片|*.png;*.jpg","ImageFilter"},
+            {"无理检测暂时不支持dx谱面！ / dx map not support now","DxNotSupported"}, {"警告","Warning"} };
+        string[] updates = { "NewVersionDetected","NoNewVersion","AutoUpdateCheckTip","RequestFail" };
+        List<string> found = new List<string>();
+        foreach (MethodDefinition method in AllTypes().SelectMany(t => t.Methods).Where(m => m.HasBody))
+            foreach (Instruction instruction in method.Body.Instructions.ToArray())
+            {
+                string text = instruction.Operand as string, key;
+                if (text != null && chinese.TryGetValue(text.Replace("\r",""),out key))
+                {
+                    instruction.Operand = key;
+                    method.Body.GetILProcessor().InsertAfter(instruction,Instruction.Create(OpCodes.Call,get));
+                    found.Add(key);
+                }
+                else if (updates.Contains(text))
+                {
+                    // The original texts speak of Majdata. Their lookup also takes a file name and a flag.
+                    Instruction lookup = instruction.Next.Next.Next;
+                    if (((MethodReference)lookup.Operand).Name != "GetLocalizedString" || ((MethodReference)lookup.Operand).HasThis) throw new InvalidOperationException("Unexpected text lookup.");
+                    foreach (Instruction extra in new[] {instruction.Next,instruction.Next.Next}) { extra.OpCode = OpCodes.Nop; extra.Operand = null; }
+                    lookup.Operand = get;
+                    found.Add(text);
+                }
+                else if (text == " 行")
+                {
+                    instruction.OpCode = OpCodes.Nop;
+                    instruction.Operand = null;
+                    instruction.Next.Operand = Module.ImportReference(Method(texts,"CursorLine"));
+                    found.Add(text);
+                }
+                MethodReference called = instruction.Operand as MethodReference;
+                if (called != null && called.Name == "set_Culture")
+                    method.Body.GetILProcessor().InsertAfter(instruction,Instruction.Create(OpCodes.Call,Module.ImportReference(Method(preview.Types.Single(t => t.Name == "MajdataEditorHooks"),"LanguageChanged"))));
+            }
+        if (found.Distinct().Count() != chinese.Count + updates.Length + 1) throw new InvalidOperationException("Some messages were not found: " + string.Join(",",found));
+        MethodDefinition sounds = Method(Type("SoundSetting"),"SoundSettingWindow_Loaded");
+        InsertBefore(sounds,sounds.Body.Instructions[0],new[] {
+            Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Call,Module.ImportReference(texts.Methods.Single(m => m.Name == "Translate" && m.IsPublic))) });
+    }
+
     private static void PatchEditor(string filename, ModuleDefinition preview)
     {
         MethodDefinition title = Type("MainWindow").Methods.Single(m => m.Name == "GetWindowsTitleString" && m.Parameters.Count == 0);
         title.Body.Instructions.Clear();
-        title.Body.GetILProcessor().Append(Instruction.Create(OpCodes.Ldstr,"maidit-k v1.0.1"));
+        title.Body.GetILProcessor().Append(Instruction.Create(OpCodes.Ldstr,"maidit-k v" + Version));
         title.Body.GetILProcessor().Append(Instruction.Create(OpCodes.Ret));
         foreach (CustomAttribute attribute in Module.Assembly.CustomAttributes)
         {
@@ -227,8 +337,8 @@ internal static class PatchMajdata
             switch (attribute.AttributeType.Name)
             {
                 case "AssemblyTitleAttribute": case "AssemblyProductAttribute": value = "maidit-k"; break;
-                case "AssemblyFileVersionAttribute": value = "1.0.1.0"; break;
-                case "AssemblyInformationalVersionAttribute": value = "1.0.1"; break;
+                case "AssemblyFileVersionAttribute": value = Version + ".0"; break;
+                case "AssemblyInformationalVersionAttribute": value = Version; break;
                 default: continue;
             }
             attribute.ConstructorArguments[0] = new CustomAttributeArgument(Module.TypeSystem.String,value);
@@ -316,6 +426,10 @@ internal static class PatchMajdata
 
         PatchWaveform(preview);
         PatchSettings(preview);
+        PatchTiming(preview);
+        PatchUpdates(preview);
+        PatchHooks(preview);
+        PatchTexts(preview);
         ExpandBranches();
         Module.Write(filename);
     }
@@ -369,6 +483,8 @@ internal static class PatchMajdata
             Instruction first = update.Body.Instructions[0];
             InsertBefore(update,first,new[] {Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Call,Hook(runtime,"BeforeUpdate")),Instruction.Create(OpCodes.Brfalse,first),Instruction.Create(OpCodes.Ret)});
         }
+        MethodDefinition eachUpdate = Method(Type("EachLineDrop"),"Update");
+        InsertBefore(eachUpdate,eachUpdate.Body.Instructions[0],new[] {Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Call,Hook(runtime,"ShowEachLine"))});
         TypeDefinition request = Type("EditRequestjson");
         FieldDefinition outside = new FieldDefinition("backgroundCoverOutside",FieldAttributes.Public,Module.TypeSystem.Single);
         request.Fields.Add(outside);
@@ -386,6 +502,13 @@ internal static class PatchMajdata
                 Instruction.Create(OpCodes.Ldloc,data),Instruction.Create(OpCodes.Ldfld,outside),
                 Instruction.Create(OpCodes.Ldloc,data),Instruction.Create(OpCodes.Ldfld,fill),
                 Instruction.Create(OpCodes.Call,Hook(runtime,"Apply","ViewerBackground")) });
+        // Scrub requests: answer first, then draw.
+        FieldDefinition waiting = Field(handle.DeclaringType,"request");
+        Instruction ordinary = handle.Body.Instructions[0];
+        InsertBefore(handle,ordinary,new[] {
+            Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,waiting),Instruction.Create(OpCodes.Call,Hook(runtime,"Handle","ViewerScrub")),Instruction.Create(OpCodes.Brfalse,ordinary),
+            Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldstr,""),Instruction.Create(OpCodes.Stfld,waiting),
+            Instruction.Create(OpCodes.Call,Hook(runtime,"Draw","ViewerScrub")),Instruction.Create(OpCodes.Ret) });
         ExpandBranches();
         Module.Write(filename);
     }
@@ -409,7 +532,7 @@ internal static class PatchMajdata
             Module = view;
             PatchViewer(Path.Combine(args[1],"MajdataView_Data","Managed","Assembly-CSharp.dll"),runtime);
         }
-        Console.WriteLine("Built maidit-k v1.0.1 with mine support and slide chain preview.");
+        Console.WriteLine("Built maidit-k v" + Version + " with mine support and slide chain preview.");
         return 0;
     }
 }

@@ -32,9 +32,19 @@ $settings.AutoCheckUpdate = $false
 $settings | ConvertTo-Json | Set-Content -LiteralPath $settingsPath -Encoding UTF8
 
 $ffmpeg = Join-Path $appDirectory 'MajdataView_Data\StreamingAssets\ffmpeg.exe'
-$audio = Join-Path $probeDirectory 'fixture-track.ogg'
-if (!(Test-Path -LiteralPath $audio)) {
-    & $ffmpeg -hide_banner -loglevel error -f lavfi -i 'sine=frequency=440:sample_rate=44100:duration=16' -ac 2 -c:a libvorbis -q:a 2 $audio
+# The mixed chart has 48000Hz music, which used to show a warning. The mine chart has an .mp3 file
+# with a changing bitrate and no length tag, so its length and jumps are only right after a full scan.
+$tone = 'sine=frequency=440:duration=16:sample_rate='
+$tracks = @{
+    ordinary = 'ogg',"${tone}44100",@('-c:a','libvorbis')
+    mines = 'mp3','aevalsrc=if(lt(t\,8)\,0\,random(0)-0.5):duration=16:sample_rate=44100',@('-c:a','libmp3lame','-write_xing','0')
+    mixed = 'ogg',"${tone}48000",@('-c:a','libvorbis')
+}
+foreach ($name in $tracks.Keys) {
+    $extension,$sound,$codec = $tracks[$name]
+    $audio = Join-Path $probeDirectory "fixture-$name.$extension"
+    if (Test-Path -LiteralPath $audio) { continue }
+    & $ffmpeg -hide_banner -loglevel error -f lavfi -i $sound -ac 2 @codec -q:a 2 $audio
     if ($LASTEXITCODE -ne 0) { throw 'Could not generate fixture audio.' }
 }
 $fixtures = @{
@@ -45,7 +55,8 @@ $fixtures = @{
 foreach ($name in $fixtures.Keys) {
     $fixtureDirectory = Join-Path $probeDirectory $name
     New-Item -ItemType Directory -Path $fixtureDirectory -Force | Out-Null
-    Copy-Item -LiteralPath $audio -Destination (Join-Path $fixtureDirectory 'track.ogg') -Force
+    $extension = $tracks[$name][0]
+    Copy-Item -LiteralPath (Join-Path $probeDirectory "fixture-$name.$extension") -Destination (Join-Path $fixtureDirectory "track.$extension") -Force
     $content = "&title=Mine Update $name`r`n&artist=Verification`r`n&des=Verification`r`n&first=0`r`n&lv_1=1`r`n&lv_5=1`r`n&inote_1=" + $fixtures[$name] + "`r`n&inote_5=" + $fixtures[$name] + "`r`n"
     [System.IO.File]::WriteAllText((Join-Path $fixtureDirectory 'maidata.txt'),$content)
 }
@@ -56,7 +67,7 @@ $referenceArguments = @(Get-ChildItem -LiteralPath $runtimeDirectory -Filter '*.
     ($_.Name -like 'System*.dll' -and $_.Name -notlike '*.Native.dll') -or $_.Name -eq 'mscorlib.dll' -or $_.Name -eq 'netstandard.dll'
 } | ForEach-Object { '/reference:' + $_.FullName })
 $referenceArguments += @('WindowsBase.dll','PresentationCore.dll','PresentationFramework.dll','System.Xaml.dll') | ForEach-Object { '/reference:' + (Join-Path $desktopDirectory $_) }
-& (Join-Path $toolsDirectory 'roslyn\tasks\net472\csc.exe') /nologo /target:library /nostdlib+ /optimize+ "/out:$probeApp\VerifyEditorUi.dll" @referenceArguments (Join-Path $sourceDirectory 'VerifyEditorUi.cs')
+& (Join-Path $toolsDirectory 'roslyn\tasks\net472\csc.exe') /nologo /target:library /nostdlib+ /optimize+ "/out:$probeApp\VerifyEditorUi.dll" @referenceArguments "/reference:$probeApp\Bass.Net.dll" (Join-Path $sourceDirectory 'VerifyEditorUi.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Editor UI verifier compilation failed.' }
 
 Add-Type -Path (Join-Path $sourceDirectory 'Mono.Cecil.dll')
@@ -71,7 +82,7 @@ $startViewer = ($editor.MainModule.Types | Where-Object Name -eq 'MainWindow').M
 $startViewer.Body.Instructions.Clear()
 $startViewer.Body.ExceptionHandlers.Clear()
 $processor = $startViewer.Body.GetILProcessor()
-$processor.Append([Mono.Cecil.Cil.Instruction]::Create([Mono.Cecil.Cil.OpCodes]::Ldc_I4_1))
+$processor.Append([Mono.Cecil.Cil.Instruction]::Create([Mono.Cecil.Cil.OpCodes]::Ldc_I4_0))
 $processor.Append([Mono.Cecil.Cil.Instruction]::Create([Mono.Cecil.Cil.OpCodes]::Ret))
 $loaded = ($editor.MainModule.Types | Where-Object Name -eq 'MainWindow').Methods | Where-Object Name -eq 'Window_Loaded'
 $return = $loaded.Body.Instructions | Where-Object OpCode -eq ([Mono.Cecil.Cil.OpCodes]::Ret) | Select-Object -Last 1

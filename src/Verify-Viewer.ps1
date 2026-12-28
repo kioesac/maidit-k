@@ -18,7 +18,7 @@ if (!(Test-Path -LiteralPath $probeApp)) {
 }
 Copy-Item -LiteralPath (Join-Path $managedDirectory 'Assembly-CSharp.dll') -Destination $probeManaged -Force
 Copy-Item -LiteralPath (Join-Path $managedDirectory 'MajdataMineRuntime.dll') -Destination $probeManaged -Force
-& $compiler /nologo /target:library /optimize+ "/out:$probeManaged\VerifyViewer.dll" "/reference:$managedDirectory\Assembly-CSharp.dll" "/reference:$managedDirectory\MajdataMineRuntime.dll" "/reference:$managedDirectory\UnityEngine.CoreModule.dll" "/reference:$managedDirectory\UnityEngine.ImageConversionModule.dll" "/reference:$managedDirectory\UnityEngine.SpriteMaskModule.dll" "/reference:$managedDirectory\UnityEngine.UI.dll" "/reference:$managedDirectory\UnityEngine.VideoModule.dll" "/reference:$managedDirectory\netstandard.dll" (Join-Path $sourceDirectory 'VerifyViewer.cs')
+& $compiler /nologo /target:library /optimize+ "/out:$probeManaged\VerifyViewer.dll" "/reference:$managedDirectory\Assembly-CSharp.dll" "/reference:$managedDirectory\MajdataMineRuntime.dll" "/reference:$managedDirectory\UnityEngine.CoreModule.dll" "/reference:$managedDirectory\UnityEngine.AnimationModule.dll" "/reference:$managedDirectory\UnityEngine.ImageConversionModule.dll" "/reference:$managedDirectory\UnityEngine.SpriteMaskModule.dll" "/reference:$managedDirectory\UnityEngine.UI.dll" "/reference:$managedDirectory\UnityEngine.VideoModule.dll" "/reference:$managedDirectory\netstandard.dll" (Join-Path $sourceDirectory 'VerifyViewer.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Viewer verifier compilation failed.' }
 
 Add-Type -Path (Join-Path $sourceDirectory 'Mono.Cecil.dll')
@@ -67,6 +67,45 @@ if ($Graphics) {
     })
     $ffmpeg = Join-Path $probeApp 'MajdataView_Data\StreamingAssets\ffmpeg.exe'
     $ramps = "geq=lum='if(lt(Y,H/2),255*X/W,255*Y/H)'"
+    # Every note type as a mine, then the same notes without mines, slower and Ex, faster, and backward.
+    $all = Get-Content -LiteralPath (Join-Path $probeDirectory 'chart.json') -Raw | ConvertFrom-Json
+    $mines = $all.timingList
+    foreach ($copy in @(10,1,$false),@(20,0.4,$true),@(30,2.5,$false),@(40,-1,$false),@(52,1000000,$false)) {
+        foreach ($point in ($mines | ConvertTo-Json -Depth 9 | ConvertFrom-Json)) {
+            $point.time += $copy[0]; $point.HSpeed = $copy[1]
+            foreach ($note in $point.noteList) {
+                $note.isMine = $note.isSlideMine = $false; $note.isEx = $copy[2]
+                if ($note.noteType -eq 1) { $note.slideStartTime += $copy[0] }
+                # In a play, the original viewer never ends a backward hold that has reached the middle.
+                if ($note.noteType -eq 2 -and $copy[1] -lt 0) { $note.holdTime = 0.4 }
+                # The original viewer counts these as ordinary touches in a play, but as breaks in the total.
+                if ($note.noteType -gt 2) { $note.isBreak = $false }
+            }
+            # In a play, the original viewer fails on backward touches, and backward slides cover the whole chart.
+            $point.noteList = @($point.noteList | Where-Object { $copy[1] -gt 0 -or $_.noteType -lt 3 -and $point.time -lt 44 })
+            if ($point.noteList) { $all.timingList += $point }
+        }
+    }
+    # Two slides from one button, and touches on top of each other.
+    $double = $all.timingList | Where-Object { $_.time -eq 15 } | ConvertTo-Json -Depth 9 | ConvertFrom-Json
+    $double.time = 18; $double.noteList[0].slideStartTime += 3; $double.noteList += $double.noteList[0] | ConvertTo-Json | ConvertFrom-Json
+    $double.noteList[1].noteContent = $double.noteList[1].noteContent -replace '-\d','-7'; $double.noteList[1].isSlideBreak = $true
+    $touch = $all.timingList | Where-Object { [Math]::Abs($_.time - 12.2) -lt 0.001 }
+    $all.timingList += $double
+    foreach ($time in 12.3,12.4) { $again = $touch | ConvertTo-Json -Depth 9 | ConvertFrom-Json; $again.time = $time; $all.timingList += $again }
+    $all.timingList = @($all.timingList | Sort-Object { $_.time })
+    foreach ($song in 'scrub','empty','broken') { New-Item -ItemType Directory -Path (Join-Path $probeDirectory $song) -Force | Out-Null }
+    [IO.File]::WriteAllText((Join-Path $probeDirectory 'scrub\chart.json'),($all | ConvertTo-Json -Depth 9))
+    $all.timingList = @($all.timingList | Where-Object { $_.time -eq 13 })
+    $tap = $all.timingList[0].noteList[0] | ConvertTo-Json | ConvertFrom-Json
+    $tap.noteType = 0; $tap.startPosition = 8
+    $all.timingList[0].time = 3; $all.timingList[0].HSpeed = 1
+    $all.timingList[0].noteList = @($tap,$all.timingList[0].noteList[0])
+    $all.timingList[0].noteList[1].noteContent = '1-1[4:1]'
+    $all.timingList[0].noteList[1].slideStartTime = 3.5
+    [IO.File]::WriteAllText((Join-Path $probeDirectory 'broken\chart.json'),($all | ConvertTo-Json -Depth 9))
+    $all.timingList = @()
+    [IO.File]::WriteAllText((Join-Path $probeDirectory 'empty\chart.json'),($all | ConvertTo-Json -Depth 9))
     foreach ($song in 'video','image','both') {
         $songDirectory = Join-Path $probeDirectory $song
         New-Item -ItemType Directory -Path $songDirectory -Force | Out-Null
@@ -88,7 +127,7 @@ if (Test-Path -LiteralPath $result) { Remove-Item -LiteralPath $result }
 $playerArguments = @('-batchmode','-logFile',('"' + $log + '"'))
 $playerArguments += if ($Graphics) { @('-force-d3d11','-screen-fullscreen','0','-screen-width','1000','-screen-height','1000') } else { @('-nographics') }
 $process = Start-Process -FilePath (Join-Path $probeApp 'MajdataView.exe') -ArgumentList $playerArguments -WorkingDirectory $probeApp -PassThru
-if (!$process.WaitForExit($(if ($Graphics) { 90000 } else { 30000 }))) {
+if (!$process.WaitForExit($(if ($Graphics) { 240000 } else { 30000 }))) {
     $process.Kill()
     throw 'Verification player timed out.'
 }

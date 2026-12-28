@@ -1,0 +1,325 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Draws the chart at any time without playing it, for scrolling in the editor (request control 6).
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using UnityEngine;
+using UnityEngine.UI;
+
+public static class ViewerScrub
+{
+    private const int Control = 6, Pause = 3;
+
+    // The fields of an editor request that matter here, with the names the editor sends.
+    public sealed class Request
+    {
+        public int control = -1;
+        public string jsonPath;
+        public float startTime;
+        public float noteSpeed;
+        public float touchSpeed;
+        public bool smoothSlideAnime;
+        public EditorComboIndicator comboStatusType;
+        public float backgroundCover;
+        public float backgroundCoverOutside;
+        public bool videoFillsWindow;
+    }
+
+    private sealed class Point
+    {
+        public string Json;
+        public float Time;
+        public float HSpeed;
+        public float End;
+        public bool HasTap;
+        public bool HasLong;
+        public bool HasTouch;
+    }
+
+    private struct Hit
+    {
+        public float Time;
+        public int Kind;
+    }
+
+    private const int Tap = 0, Hold = 1, Slide = 2, Touch = 3, Break = 4;
+
+    private static Request Wanted;
+    private static bool Active;
+    private static string Loaded;
+    private static string Header;
+    private static readonly List<Point> Points = new List<Point>();
+    private static readonly List<Hit> Hits = new List<Hit>();
+
+    // Called with every waiting request. True means that Draw does the work, after the request was answered.
+    public static bool Handle(string request)
+    {
+        if (request == "") return false;
+        Request wanted = JsonConvert.DeserializeObject<Request>(request);
+        if (wanted.control == Control)
+        {
+            Wanted = wanted;
+            return true;
+        }
+        if (Active && wanted.control != Pause)
+        {
+            // Stop reloads the scene anyway; a play without it must not find the scrubbed notes.
+            Active = false;
+            Clear(Find<JsonDataLoader>("DataLoader"));
+            ViewerBackground.EndScrub();
+        }
+        return false;
+    }
+
+    public static void Draw()
+    {
+        AudioTimeProvider clock = Find<AudioTimeProvider>("AudioTimeProvider");
+        // Never spoil a video export.
+        if (clock.isStart && clock.isRecord) return;
+        Load(Wanted.jsonPath);
+        if (!Active) EndPlay();
+        JsonDataLoader loader = Find<JsonDataLoader>("DataLoader");
+        ObjectCounter counter = Find<ObjectCounter>("ObjectCounter");
+        loader.noteSpeed = (float)(107.25 / (71.4184491 * Mathf.Pow(Wanted.noteSpeed + 0.9975f, -0.985558604f)));
+        loader.touchSpeed = Wanted.touchSpeed;
+        loader.smoothSlideAnime = Wanted.smoothSlideAnime;
+        counter.ComboSetActive(Wanted.comboStatusType);
+        clock.isStart = false;
+        clock.AudioTime = Wanted.startTime;
+        Clear(loader);
+        string[] visible = Points.Where(p => clock.AudioTime <= p.End && clock.AudioTime >= Appears(p, loader)).Select(p => p.Json).ToArray();
+        if (visible.Length > 0) loader.LoadJson(Header + string.Join(",", visible) + "]}", float.MinValue);
+        Settle(loader.notes.transform, clock);
+        Count(counter, clock.AudioTime);
+        ViewerBackground.Scrub(Path.GetDirectoryName(Wanted.jsonPath), clock.AudioTime, Wanted.backgroundCover, Wanted.backgroundCoverOutside, Wanted.videoFillsWindow, !Active);
+        Active = true;
+    }
+
+    private static T Find<T>(string name)
+    {
+        return GameObject.Find(name).GetComponent<T>();
+    }
+
+    // The editor only rewrites the file when the chart changed.
+    private static void Load(string path)
+    {
+        FileInfo file = new FileInfo(path);
+        string version = path + "|" + file.LastWriteTimeUtc.Ticks + "|" + file.Length;
+        if (Loaded == version) return;
+        JObject chart = JObject.Parse(File.ReadAllText(path));
+        Loaded = null;
+        Points.Clear();
+        Hits.Clear();
+        foreach (JToken timing in chart["timingList"])
+        {
+            if (!timing["noteList"].HasValues) continue;
+            Point point = new Point { Json = timing.ToString(Formatting.None), Time = (float)timing["time"], HSpeed = (float)timing["HSpeed"] };
+            foreach (JToken note in timing["noteList"])
+            {
+                int type = (int)note["noteType"];
+                bool isBreak = (bool)note["isBreak"];
+                // The same order as SimaiNoteType: tap, slide, hold, touch, touch hold.
+                point.HasTap |= type == 0;
+                point.HasLong |= type == 1 || type == 2;
+                point.HasTouch |= type > 2;
+                if (type == 1)
+                {
+                    float end = (float)note["slideStartTime"] + (float)note["slideTime"];
+                    if (!(bool)note["isSlideNoHead"]) AddHit(point, point.Time, isBreak ? Break : Tap);
+                    AddHit(point, end, (bool)note["isSlideBreak"] ? Break : Slide);
+                }
+                else if (type == 3) AddHit(point, point.Time + 0.05f, isBreak ? Break : Touch);
+                else AddHit(point, point.Time + (float)note["holdTime"], isBreak ? Break : type == 0 ? Tap : Hold);
+            }
+            // Room for rounding; Settle drops what has ended.
+            point.End += 0.01f;
+            Points.Add(point);
+        }
+        chart.Remove("timingList");
+        chart["timingList"] = new JArray();
+        Header = chart.ToString(Formatting.None);
+        Header = Header.Substring(0, Header.Length - 2);
+        Loaded = version;
+    }
+
+    private static void AddHit(Point point, float time, int kind)
+    {
+        Hits.Add(new Hit { Time = time, Kind = kind });
+        point.End = Mathf.Max(point.End, time);
+    }
+
+    // When the first note of this point shows up, from the formulas in the notes' own Update.
+    private static float Appears(Point point, JsonDataLoader loader)
+    {
+        float speed = loader.noteSpeed * point.HSpeed, touchSpeed = loader.touchSpeed * point.HSpeed, first = float.MaxValue;
+        if (point.HasTap || point.HasLong)
+            // Backward taps come from outside the circle. Backward slides and the glow of backward holds are visible
+            // all the time, as are notes that stand still.
+            first = speed > 0 ? point.Time - 6.1f / speed : speed == 0 || point.HasLong ? float.MinValue : point.Time + 8 / speed;
+        // Backward touches never show.
+        if (point.HasTouch && touchSpeed >= 0) first = Mathf.Min(first, point.Time - TouchDuration(touchSpeed));
+        return first;
+    }
+
+    private static float TouchDuration(float speed)
+    {
+        return 3.209385682f * Mathf.Pow(speed, -0.9549621752f);
+    }
+
+    // Removes what a play left on the screen, apart from its notes.
+    private static void EndPlay()
+    {
+        foreach (string name in new[] { "CanvasSongDetail", "CanvasAllPerfect" })
+        {
+            GameObject canvas = GameObject.Find(name);
+            if (canvas != null) canvas.SetActive(false);
+        }
+        Transform effects = GameObject.Find("NoteEffects").transform;
+        foreach (Animator animator in effects.GetComponentsInChildren<Animator>()) animator.Rebind();
+        foreach (Transform tapEffect in effects.GetChild(0)) tapEffect.gameObject.SetActive(false);
+    }
+
+    private static void Clear(JsonDataLoader loader)
+    {
+        Transform notes = loader.notes.transform;
+        for (int i = notes.childCount - 1; i >= 0; i--) UnityEngine.Object.DestroyImmediate(notes.GetChild(i).gameObject);
+        Find<MultTouchHandler>("MultTouchHandler").clearSlots();
+        // Every picture starts with the same layers, so they never run out.
+        SetPrivate(loader, "noteSortOrder", 0);
+        SetPrivate(loader, "slideLayer", -10000);
+        Find<Text>("ErrText").text = "";
+        ObjectCounter counter = Find<ObjectCounter>("ObjectCounter");
+        counter.tapSum = counter.holdSum = counter.slideSum = counter.touchSum = counter.breakSum = 0;
+        counter.tapCount = counter.holdCount = counter.slideCount = counter.touchCount = counter.breakCount = 0;
+    }
+
+    private static void SetPrivate(object target, string name, object value)
+    {
+        target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).SetValue(target, value);
+    }
+
+    private static void Run(MonoBehaviour target, string name)
+    {
+        target.GetType().GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic).Invoke(target, null);
+    }
+
+    // For what a note keeps from an earlier frame.
+    private static void UpdateAt(float time, NoteDrop note, AudioTimeProvider clock)
+    {
+        float now = clock.AudioTime;
+        clock.AudioTime = time;
+        Run(note, "Update");
+        clock.AudioTime = now;
+    }
+
+    private static void Remove(MonoBehaviour note)
+    {
+        UnityEngine.Object.DestroyImmediate(note.gameObject);
+    }
+
+    // Runs each note's own Start and Update once, right now. Unity would first run them in the next frame, which
+    // leaves one empty frame, and every frame after that. So the notes are disabled and Unity never runs them.
+    private static void Settle(Transform notes, AudioTimeProvider clock)
+    {
+        float time = clock.AudioTime;
+        NoteDrop[] drops = notes.GetComponentsInChildren<NoteDrop>(true);
+        NoteDrop[] paths = drops.Where(d => d is SlideDrop || d is WifiDrop).ToArray();
+        // Ended notes would play their hit effect.
+        foreach (NoteDrop path in paths)
+        {
+            if (time - path.time <= ((NoteLongDrop)path).LastFor) continue;
+            SlideDrop slide = path as SlideDrop;
+            if (slide != null) UnityEngine.Object.DestroyImmediate(slide.star_slide);
+            Remove(path);
+        }
+        List<NoteDrop> others = new List<NoteDrop>();
+        foreach (NoteDrop drop in drops.Except(paths))
+        {
+            drop.enabled = false;
+            StarDrop star = drop as StarDrop;
+            NoteLongDrop hold = drop as NoteLongDrop;
+            if (time - drop.time <= (hold != null ? hold.LastFor : drop is TouchDrop ? 0.05f : 0)) others.Add(drop);
+            else
+            {
+                // The star has started its slide by now. Unity null: the path may have ended above.
+                if (star != null && star.slide != null) star.slide.SetActive(true);
+                Remove(drop);
+            }
+        }
+        // Touches in one place get their borders in the order in which they appeared.
+        foreach (NoteDrop drop in others.OrderBy(d => d is TouchDrop ? d.time - TouchDuration(((TouchDrop)d).speed) : 0))
+        {
+            Run(drop, "Start");
+            HoldDrop hold = drop as HoldDrop;
+            // A backward hold shrinks into the middle and keeps its end and guide from the way there.
+            if (hold != null && hold.speed < 0)
+                foreach (float distance in new[] { 4.8f, 1, -1.27f })
+                    if (time > hold.time + (distance - 4.8f) / hold.speed) UpdateAt(hold.time + (distance - 4.8f) / hold.speed, hold, clock);
+            Run(drop, "Update");
+            StarDrop star = drop as StarDrop;
+            TapDrop tap = drop as TapDrop;
+            if (star != null && star.rotateSpeed > 0) Spin(star, star.speed, time, -180f / star.rotateSpeed);
+            if (tap != null && tap.isFakeStarRotate) Spin(tap, tap.speed, time, 400);
+        }
+        foreach (NoteDrop path in paths)
+        {
+            // Unity null: some were removed above.
+            if (path == null || !path.gameObject.activeSelf) continue;
+            path.enabled = false;
+            Run(path, "Start");
+            SlideDrop slide = path as SlideDrop;
+            float now = time;
+            if (slide != null)
+            {
+                // On its last arrow a slide keeps what the frame before has drawn, so draw that first. At its very
+                // end even the star stays behind, so stop just before.
+                float arrow = slide.LastFor / slide.transform.childCount, end = slide.time + slide.LastFor;
+                if (time > end - 1.001f * arrow) UpdateAt(end - 1.001f * arrow, slide, clock);
+                now = Mathf.Min(time, end - 0.01f * arrow);
+            }
+            UpdateAt(now, path, clock);
+        }
+        foreach (EachLineDrop line in notes.GetComponentsInChildren<EachLineDrop>())
+        {
+            line.enabled = false;
+            if (time > line.time)
+            {
+                Remove(line);
+                continue;
+            }
+            Run(line, "Start");
+            Run(line, "Update");
+        }
+    }
+
+    // Stars turn from the moment they appear.
+    private static void Spin(NoteDrop star, float speed, float time, float degrees)
+    {
+        float since = speed > 0 ? time - star.time + 6.075f / speed : Mathf.Max(time, 0);
+        star.transform.rotation = Quaternion.Euler(0, 0, degrees * since % 360);
+    }
+
+    private static void Count(ObjectCounter counter, float time)
+    {
+        int[] sums = new int[5], counts = new int[5];
+        foreach (Hit hit in Hits)
+        {
+            sums[hit.Kind]++;
+            if (time > hit.Time) counts[hit.Kind]++;
+        }
+        counter.tapSum = sums[Tap];
+        counter.holdSum = sums[Hold];
+        counter.slideSum = sums[Slide];
+        counter.touchSum = sums[Touch];
+        counter.breakSum = sums[Break];
+        counter.tapCount = counts[Tap];
+        counter.holdCount = counts[Hold];
+        counter.slideCount = counts[Slide];
+        counter.touchCount = counts[Touch];
+        counter.breakCount = counts[Break];
+    }
+}

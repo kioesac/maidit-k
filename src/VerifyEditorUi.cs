@@ -2,18 +2,24 @@
 // Loaded only in a temporary copy of the real Majdata editor.
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Reflection;
 using System.Text.Json;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Un4seen.Bass;
+using Un4seen.Bass.AddOn.Fx;
 
 public static class VerifyEditorUi
 {
@@ -36,6 +42,175 @@ public static class VerifyEditorUi
         Editor.GetType().GetMethod(name,BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic).Invoke(Editor,arguments);
     }
 
+    private static object Result(string name)
+    {
+        return Editor.GetType().GetMethod(name,BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,Type.EmptyTypes).Invoke(Editor,null);
+    }
+
+    // Stands in for the viewer: records every request.
+    private sealed class Request { public int Control; public JsonElement Data; }
+    private static readonly List<Request> Requests = new List<Request>();
+    private static int Delay;
+
+    private static double Position()
+    {
+        int music = (int)Field("bgmStream");
+        return Bass.BASS_ChannelBytes2Seconds(music,Bass.BASS_ChannelGetPosition(music));
+    }
+
+    private static void Listen()
+    {
+        HttpListener server = new HttpListener();
+        server.Prefixes.Add("http://localhost:8013/");
+        server.Start();
+        new Thread(() => {
+            while (true)
+            {
+                HttpListenerContext context = server.GetContext();
+                Request request = new Request();
+                using (StreamReader reader = new StreamReader(context.Request.InputStream)) request.Data = JsonDocument.Parse(reader.ReadToEnd()).RootElement;
+                request.Control = request.Data.GetProperty("control").GetInt32();
+                lock (Requests) Requests.Add(request);
+                Thread.Sleep(Delay);
+                context.Response.Close();
+            }
+        }) { IsBackground = true }.Start();
+    }
+
+    // Lets the window work until the wanted requests have arrived.
+    private static Request[] Wait(Func<Request[],bool> done,string description)
+    {
+        DateTime end = DateTime.Now.AddSeconds(5);
+        while (true)
+        {
+            Editor.Dispatcher.Invoke(new Action(() => { }),DispatcherPriority.ContextIdle);
+            Request[] now;
+            lock (Requests) now = Requests.ToArray();
+            if (done(now)) { Checks++; return now; }
+            if (DateTime.Now > end) throw new Exception(description + ", got: " + string.Join(",",now.Select(request => request.Control)));
+            Thread.Sleep(5);
+        }
+    }
+
+    private static void Pump(int milliseconds)
+    {
+        DateTime end = DateTime.Now.AddMilliseconds(milliseconds);
+        while (DateTime.Now < end) { Editor.Dispatcher.Invoke(new Action(() => { }),DispatcherPriority.ContextIdle); Thread.Sleep(5); }
+    }
+
+    private static void Clear() { lock (Requests) Requests.Clear(); }
+    private static bool Sent(Request[] requests,params int[] controls) { return requests.Select(request => request.Control).SequenceEqual(controls); }
+    private static float Start(Request request) { return request.Data.GetProperty("startTime").GetSingle(); }
+
+    private static void CheckClock(Request start,string description)
+    {
+        Pump(150); // The sound needs a moment to start moving.
+        double music = Position(), picture = Start(start) + (DateTime.Now.Ticks - start.Data.GetProperty("startAt").GetInt64()) / 1e7;
+        Check(Math.Abs(picture - music) < .015,description + ": the picture clock and the music agree, difference " + (picture - music));
+    }
+
+    private static void CheckScrolling()
+    {
+        Bass.BASS_SetConfig(BASSConfig.BASS_CONFIG_GVOL_STREAM,0);
+        MethodInfo scroll = Editor.GetType().GetMethod("ScrollWave",BindingFlags.Instance|BindingFlags.NonPublic);
+        Action<double> move = delta => scroll.Invoke(Editor,new object[] {delta});
+        Clear();
+        move(40);
+        Request[] requests = Wait(now => now.Length == 1,"Scrolling sends one position");
+        Check(requests[0].Control == 6 && Math.Abs(Start(requests[0]) - Position()) < .001 && Position() > 0,"Scrolling sends the music position");
+        JsonElement chart = JsonDocument.Parse(File.ReadAllText(requests[0].Data.GetProperty("jsonPath").GetString())).RootElement;
+        Check(chart.GetProperty("timingList").GetArrayLength() == 13 && chart.GetProperty("diffNum").GetInt32() == 4 && chart.GetProperty("title").GetString() == "Mine Update mixed","Scrolling writes the open chart for the viewer");
+        Check(new[] {"noteSpeed","touchSpeed","audioSpeed","smoothSlideAnime","comboStatusType","backgroundCover","backgroundCoverOutside","videoFillsWindow"}.All(name => requests[0].Data.TryGetProperty(name,out _)),"Scrolling sends the viewer settings");
+
+        Delay = 100;
+        Clear();
+        DateTime begin = DateTime.Now;
+        for (int i = 0; i < 40; i++) { move(i % 4 == 0 ? -3 : 5); Pump(1); }
+        Check((DateTime.Now - begin).TotalSeconds < 2,"A slow viewer does not slow down scrolling");
+        requests = Wait(now => now.Length > 1 && Math.Abs(Start(now.Last()) - Position()) < .001,"The last position always arrives");
+        Check(requests.Length < 25 && requests.All(request => request.Control == 6),"Positions the viewer has no time for are skipped: " + requests.Length);
+
+        // Start while a position is on its way and another one is waiting.
+        Clear();
+        move(5); Pump(20); move(5); Pump(20);
+        Call("TogglePlay",Enum.ToObject(Editor.GetType().GetNestedType("PlayMethod",BindingFlags.NonPublic),0));
+        Delay = 0;
+        requests = Wait(now => now.Any(request => request.Control == 0),"Playing after scrolling starts the viewer");
+        Check(Sent(requests.SkipWhile(request => request.Control == 6).ToArray(),1,0),"Playing after scrolling clears the viewer, then starts it");
+        CheckClock(requests.Last(),"Start");
+        Pump(300);
+        Clear();
+        Call("TogglePause");
+        Pump(300); // Long enough for the sound device to go idle, like a real pause.
+        Call("TogglePlay",Enum.ToObject(Editor.GetType().GetNestedType("PlayMethod",BindingFlags.NonPublic),0));
+        requests = Wait(now => now.Length == 2,"Resuming");
+        Check(Sent(requests,3,4),"Pausing and resuming still continues the same picture");
+        CheckClock(requests.Last(),"Resume");
+        Pump(100);
+        Clear();
+        move(20);
+        requests = Wait(now => now.Length >= 2,"Scrolling while playing");
+        Check(Sent(requests,3,6),"Scrolling while playing pauses, then moves the picture without clearing it");
+        Clear();
+        Call("TogglePlay",Enum.ToObject(Editor.GetType().GetNestedType("PlayMethod",BindingFlags.NonPublic),0));
+        requests = Wait(now => now.Length == 2,"Playing after a scroll");
+        Check(Sent(requests,1,0),"Playing after scrolling from a pause clears the viewer first");
+        Call("ToggleStop");
+        Pump(100);
+        int source = BassFx.BASS_FX_TempoGetSource((int)Field("bgmStream"));
+        Check(Bass.BASS_ChannelGetInfo(source).freq == 48000,"A 48000Hz chart opens without a warning");
+    }
+
+    private static void CheckEditing()
+    {
+        RichTextBox box = (RichTextBox)Field("FumenContent");
+        Menu menu = (Menu)((MenuItem)Field("MenuEdit")).Parent;
+        Check(menu.Items.OfType<MenuItem>().All(item => !"GitHub".Equals(item.Header)) && menu.Items.Count == 6,"The GitHub menu is gone and the others stay: " + menu.Items.Count);
+        Check((string)Field("MAJDATA_VERSION_STRING") == "v1.0.2","Update checks compare with this release");
+        MenuItem mine = ((MenuItem)Field("MenuEdit")).Items.OfType<MenuItem>().Single(item => item.InputGestureText == "Ctrl+M");
+        Check((string)mine.Header == "Make Mine / Undo Mine","Edit menu names the mine tool: " + mine.Header);
+        InputBinding key = box.InputBindings.Cast<InputBinding>().Single(binding => binding.Gesture is KeyGesture && ((KeyGesture)binding.Gesture).Key == Key.M);
+        string original = (string)Result("GetRawFumenText");
+        // Several lines, because the editor stores every line as its own paragraph.
+        Call("SetRawFumenText","(120){4}1,2h[4:1],\n1-5[4:1],\n\nA1/3b,\nE");
+        string plain = (string)Result("GetRawFumenText");
+        box.SelectAll();
+        ((RoutedCommand)key.Command).Execute(null,box);
+        Check((string)Result("GetRawFumenText") == "(120){4}1m,2hm[4:1],\n1m-5m[4:1],\n\nA1m/3bm,\nE\n","The mine key marks every selected note: " + Result("GetRawFumenText"));
+        ((RoutedCommand)key.Command).Execute(null,box);
+        Check((string)Result("GetRawFumenText") == plain,"The mine key pressed again restores the text: " + Result("GetRawFumenText"));
+
+        Call("SetRawFumenText","(120){4}1,2,\n3,5h[4:1,\n4,\nE");
+        Pump(700);
+        Label errors = ((Grid)((TextBox)Field("OffsetTextBox")).Parent).Children.OfType<Label>().Single(label => label.Cursor == Cursors.Hand);
+        Check((string)errors.Content == "Errors: 1","The window counts broken notes while typing: " + errors.Content);
+        RenderWindow("editor-errors.png",Editor,1);
+        errors.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,0,MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
+        Pump(200);
+        Window list = Application.Current.Windows.Cast<Window>().Single(window => window.GetType().Assembly.GetName().Name == "MajdataPreview" || window.Title == "Syntax check");
+        RenderWindow("syntax-check.png",list,1);
+        ListBox problems = Children<ListBox>(list).Single();
+        Check(problems.Items.Count == 1,"The syntax window lists the problem");
+        problems.SelectedIndex = 0;
+        problems.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(problems),0,Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+        Check(box.Selection.Text == "5h[4:1","Choosing a problem selects its text: " + box.Selection.Text);
+        list.Close();
+        Call("SetRawFumenText",original.TrimEnd('\n'));
+        Pump(700);
+        Call("SetSavedState",true);
+        Check(errors.Content == null,"The count disappears when nothing is broken");
+    }
+
+    private static IEnumerable<T> Children<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root,i);
+            if (child is T) yield return (T)child;
+            foreach (T nested in Children<T>(child)) yield return nested;
+        }
+    }
+
     private static void Check(bool condition,string description)
     {
         Checks++;
@@ -53,7 +228,8 @@ public static class VerifyEditorUi
     {
         if (Timer != null) Timer.Stop();
         File.WriteAllText(Path.Combine(Directory,"result.txt"),"FAIL: editor UI phase " + Phase + ": " + exception);
-        Application.Current.Shutdown(1);
+        // A normal shutdown would ask to save the changed chart and wait.
+        Environment.Exit(1);
     }
 
     public static void Schedule(object window)
@@ -61,6 +237,7 @@ public static class VerifyEditorUi
         Directory = Environment.GetEnvironmentVariable("MAJDATA_MINE_EDITOR_VERIFY_DIR");
         if (Directory == null) return;
         Editor = (Window)window;
+        Listen();
         InitialWidth = Editor.Width;
         Timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         Timer.Tick += Tick;
@@ -149,11 +326,12 @@ public static class VerifyEditorUi
     private static void ReadOldSettings()
     {
         // The two new names are removed, as in a file written by an earlier version.
-        File.WriteAllLines("EditorSetting.json",File.ReadAllLines("EditorSetting.json").Where(line => !line.Contains("backgroundCoverOutside") && !line.Contains("videoFillsWindow")));
+        File.WriteAllLines("EditorSetting.json",File.ReadAllLines("EditorSetting.json").Where(line => !line.Contains("MineKey") && !line.Contains("backgroundCoverOutside") && !line.Contains("videoFillsWindow")));
         string text = File.ReadAllText("EditorSetting.json");
         Check(!text.Contains("Outside") && !text.Contains("videoFills") && text.Contains("backgroundCover"),"Old settings file has none of the new fields");
         Call("ReadEditorSetting");
         Check(!(bool)Setting("videoFillsWindow") && (float)Setting("backgroundCoverOutside") == 0.6f,"Old settings file gives the new defaults");
+        Check((string)Setting("MineKey") == "Ctrl+M","Old settings file gives the default mine key");
     }
 
     private static Window OpenSettings()
@@ -285,7 +463,7 @@ public static class VerifyEditorUi
             if (Phase == 0)
             {
                 Check(Editor.IsLoaded && Editor.IsVisible,"Editor starts and shows its actual window");
-                Check(Editor.Title == "maidit-k v1.0.1","Editor starts with the maidit-k release title");
+                Check(Editor.Title == "maidit-k v1.0.2","Editor starts with the maidit-k release title");
                 Call("DrawWave");
                 Check(!(bool)Field("isDrawing"),"Empty editor waveform redraw completes");
                 Editor.Width = InitialWidth + 40;
@@ -303,7 +481,7 @@ public static class VerifyEditorUi
                 string path = Path.Combine(Directory,Fixtures[Fixture]);
                 Call("initFromFile",path);
                 Check((string)Field("maidataDir") == path,"Open chart through the editor: " + Fixtures[Fixture]);
-                Check(Editor.Title.StartsWith("maidit-k v1.0.1 - "),"Editor retains the release title with a chart open: " + Fixtures[Fixture]);
+                Check(Editor.Title.StartsWith("maidit-k v1.0.2 - "),"Editor retains the release title with a chart open: " + Fixtures[Fixture]);
                 Check(((short[][])Field("waveRaws"))[0].Length > 1,"Chart audio is decoded: " + Fixtures[Fixture]);
                 Check((double)Field("songLength") > 5,"Chart audio length is valid: " + Fixtures[Fixture]);
                 Check(!(bool)Field("isDrawing"),"Opening chart finishes waveform drawing: " + Fixtures[Fixture]);
@@ -344,8 +522,16 @@ public static class VerifyEditorUi
                 Call("DrawWave");
                 RenderWindow("editor-" + Fixtures[Fixture] + ".png",Editor,1);
                 if (Fixture == 0) CheckPreviewPixels(process);
+                int music = (int)Field("bgmStream");
+                double length = Bass.BASS_ChannelBytes2Seconds(music,Bass.BASS_ChannelGetLength(music));
+                Check(Math.Abs(length - 16) < .1,"Music is scanned first, so its length and jumps are exact: " + Fixtures[Fixture] + " " + length);
                 Fixture++;
                 if (Fixture < Fixtures.Length) { Phase = 2; return; }
+                // These checks let the window work, which would run this timer again.
+                Timer.Stop();
+                CheckScrolling();
+                CheckEditing();
+                Timer.Start();
                 Phase = 5;
                 return;
             }
@@ -367,7 +553,7 @@ public static class VerifyEditorUi
             {
                 Timer.Stop();
                 CheckSavedSettings();
-                File.WriteAllText(Path.Combine(Directory,"result.txt"),"PASS: " + Checks + " real editor UI checks (maidit-k launcher and title, startup, empty resize, opening normal/mine/mixed charts, audio decoding, difficulty switching, gray waveform pixels, chain segment rows, zoom, loaded resize, settings window, saved settings, viewer request).");
+                File.WriteAllText(Path.Combine(Directory,"result.txt"),"PASS: " + Checks + " real editor UI checks (maidit-k launcher and title, startup, empty resize, opening normal/mine/mixed charts, audio decoding, difficulty switching, gray waveform pixels, chain segment rows, zoom, loaded resize, scrolling the viewer, clock and music, mine key, syntax check, settings window, saved settings, viewer request).");
                 Application.Current.Shutdown(0);
             }
         }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Whole-window background, separate circle/outside dimming and outlined info text.
 using System.Collections.Generic;
+using System.IO;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.Video;
@@ -25,6 +26,7 @@ public sealed class ViewerBackground : MonoBehaviour
     private VideoPlayer video;
     private RawImage jacket;
     private RawImage[] panels;
+    private GameObject songDetail;
     private SpriteMask introMask;
     private SpriteRenderer introCover;
     private Sprite defaultSprite;
@@ -35,15 +37,30 @@ public sealed class ViewerBackground : MonoBehaviour
     // intro card and hit effects stay clipped to the circle as they are by the black ring.
     private SpriteRenderer outside;
     private MaterialPropertyBlock properties;
+    private bool intro;
     private bool introEnds;
     private float shade;
+    // The last picture that is not the video, and the video that waits for the intro.
+    private Sprite still;
+    private Vector3 stillScale;
+    private Sprite waiting;
+    private Vector3 waitingScale;
+    // Scrubbing: the song folder shown, its cover, and where the video has to go.
+    private static Sprite Placeholder;
+    private string scrubbed;
+    private bool hasVideo;
+    private Sprite scrubCover;
+    private Vector3 scrubScale;
+    private bool showsFrame;
+    private float time;
+    private float moved;
+    private float sought;
 
     public static void Attach(BGManager manager)
     {
         // Stop reloads the scene; the next play request brings the settings again.
         Fill = false;
         Current = manager.gameObject.AddComponent<ViewerBackground>();
-        Current.Refresh();
     }
 
     public static void Apply(float inside, float outside, bool fill)
@@ -54,6 +71,115 @@ public sealed class ViewerBackground : MonoBehaviour
         Current.Refresh();
     }
 
+    public static void Scrub(string folder, float time, float inside, float outside, bool fill, bool first)
+    {
+        first |= folder != Current.scrubbed;
+        if (first) Current.Open(folder);
+        if (first || time != Current.time) Current.moved = Time.realtimeSinceStartup;
+        Current.time = time;
+        if (!first && inside == Inside && outside == Outside && fill == Fill) return;
+        Current.cover.color = new Color(0, 0, 0, inside);
+        Apply(inside, outside, fill);
+    }
+
+    public static void EndScrub()
+    {
+        Current.scrubbed = null;
+        Current.GetComponent<BGManager>().enabled = true;
+    }
+
+    private static string FirstFile(string folder, params string[] names)
+    {
+        foreach (string name in names) if (File.Exists(folder + "/" + name)) return folder + "/" + name;
+        return null;
+    }
+
+    // Loads what BGManager would, without its wait for the song, which would start the video.
+    private void Open(string folder)
+    {
+        BGManager manager = GetComponent<BGManager>();
+        manager.StopAllCoroutines();
+        manager.enabled = false;
+        scrubbed = folder;
+        intro = introEnds = false;
+        shade = 0;
+        waiting = null;
+        string picture = FirstFile(folder, "Cover.png", "Cover.jpg", "Cover.jpeg", "bg.png", "bg.jpg", "bg.jpeg");
+        string movie = FirstFile(folder, "pv.mp4", "mv.mp4", "bg.mp4");
+        string url = "file://" + movie;
+        hasVideo = movie != null;
+        // A paused play has this video open already.
+        bool open = hasVideo && video.isPrepared && video.url == url;
+        showsFrame = open && ShowsVideo() && video.frame >= 0;
+        scrubCover = picture == null ? defaultSprite : SpriteLoader.LoadSpriteFromFile(picture);
+        scrubScale = picture == null ? defaultScale : Vector3.one * (1080f / scrubCover.texture.width);
+        jacket.texture = scrubCover.texture;
+        sought = -1;
+        video.playbackSpeed = 1;
+        if (open) video.Pause();
+        else video.Stop();
+        if (!hasVideo || open) return;
+        video.url = url;
+        video.audioOutputMode = VideoAudioOutputMode.None;
+        video.Prepare();
+    }
+
+    private void ShowScrubbed()
+    {
+        if (hasVideo && video.isPrepared)
+        {
+            float target = Mathf.Clamp(time, 0, Mathf.Max(0, (float)video.length - 0.05f));
+            // Seeking takes up to 80 ms, so wait until the scrolling rests. The last frame stays until then.
+            if (time > 0 && sought != target && Time.realtimeSinceStartup - moved > 0.15f)
+            {
+                video.Pause();
+                video.time = target;
+                sought = target;
+            }
+            showsFrame |= sought == target && video.frame >= 0 && Mathf.Abs((float)video.time - target) < 0.25f;
+        }
+        // As in a play, the video starts with the song.
+        showsFrame &= time > 0;
+        if (Placeholder == null) Placeholder = Sprite.Create(new Texture2D(1080, 1080), new Rect(0, 0, 1080, 1080), new Vector2(0.5f, 0.5f));
+        background.sprite = showsFrame ? Placeholder : scrubCover;
+        transform.localScale = showsFrame ? new Vector3(1, video.height / (float)video.width) : scrubScale;
+    }
+
+    // When the closing circle ends the intro, the cover fades to black and the video starts from there. BGManager
+    // starts the video with the song, even while a late intro still runs, so the video waits here for the black.
+    private void HoldVideo()
+    {
+        if (introMask != null && introMask.gameObject.activeInHierarchy)
+        {
+            bool closing = introMask.transform.localScale.x < 9.9f;
+            // Fully open, the closing circle would leave a thin line around the play circle.
+            if (Fill) introCover.enabled = closing;
+            introEnds |= closing;
+        }
+        if (songDetail != null && songDetail.activeSelf) intro = true;
+        else introEnds |= intro;
+        // The frame before has shown the full black, also when frames are slow.
+        bool black = shade >= 1;
+        if (introEnds && video.isPrepared) shade = Mathf.MoveTowards(shade, 1, Time.deltaTime / 0.5f);
+        if (!ShowsVideo())
+        {
+            still = background.sprite;
+            stillScale = transform.localScale;
+        }
+        // Without a cover there is nothing to keep showing.
+        else if (intro && !black && still != defaultSprite)
+        {
+            waiting = background.sprite;
+            waitingScale = transform.localScale;
+            background.sprite = still;
+            transform.localScale = stillScale;
+        }
+        if (waiting == null || !black) return;
+        background.sprite = waiting;
+        transform.localScale = waitingScale;
+        waiting = null;
+    }
+
     private void Awake()
     {
         background = GetComponent<SpriteRenderer>();
@@ -61,9 +187,9 @@ public sealed class ViewerBackground : MonoBehaviour
         cover = GameObject.Find("BackgroundCover").GetComponent<SpriteRenderer>();
         ring = GameObject.Find("1080Circle_Rev").GetComponent<SpriteRenderer>();
         jacket = GameObject.Find("Jacket").GetComponent<RawImage>();
-        Transform intro = GameObject.Find("CanvasSongDetail").transform;
-        introMask = intro.GetComponentInChildren<SpriteMask>();
-        introCover = intro.GetComponentInChildren<SpriteRenderer>();
+        songDetail = GameObject.Find("CanvasSongDetail");
+        introMask = songDetail.GetComponentInChildren<SpriteMask>();
+        introCover = songDetail.GetComponentInChildren<SpriteRenderer>();
         defaultSprite = background.sprite;
         defaultScale = transform.localScale;
         defaultCover = cover.sprite;
@@ -190,32 +316,24 @@ public sealed class ViewerBackground : MonoBehaviour
     // BGManager rescales the background whenever an image or video finishes loading.
     private void LateUpdate()
     {
+        if (scrubbed != null) ShowScrubbed();
+        HoldVideo();
+        // The video placeholder is light gray until the first frame arrives.
+        background.color = ShowsVideo() ? video.frame < 0 ? Color.black : Color.white : Color.Lerp(Color.white, Color.black, shade);
+        // As soon as a video is ready, its empty, see-through picture replaces the cover.
+        Texture picture = ShowsVideo() ? video.texture : background.sprite.texture;
+        background.GetPropertyBlock(properties);
+        if (picture != null) properties.SetTexture("_MainTex", picture);
+        background.SetPropertyBlock(properties);
         if (!Fill) return;
         // The built-in art labels the touch areas, so it stays in the circle with black around it.
         ShowOutside(background.sprite != defaultSprite);
         Fit(Circle * Camera.main.aspect, Circle);
-        // When the closing circle ends the intro, the cover fades to black and the video starts from there.
-        if (introMask != null && introMask.gameObject.activeInHierarchy)
-        {
-            // Fully open, the closing circle would leave a thin line around the play circle.
-            introCover.enabled = introMask.transform.localScale.x < 9.9f;
-            introEnds |= introCover.enabled;
-        }
-        if (introEnds && video.isPrepared) shade = Mathf.MoveTowards(shade, 1, Time.deltaTime / 0.5f);
-        // The video placeholder is light gray until the first frame arrives.
-        background.color = ShowsVideo() ? video.frame < 0 ? Color.black : Color.white : Color.Lerp(Color.white, Color.black, shade);
         outside.color = Color.Lerp(background.color, Color.black, Outside);
         // Loaded images repeat, which would blend their opposite edge into the window border.
         background.sprite.texture.wrapMode = TextureWrapMode.Clamp;
         outside.sprite = background.sprite;
         outside.transform.localScale = transform.localScale;
-        background.GetPropertyBlock(properties);
-        // Until the song starts, a prepared video replaces the cover with an empty, see-through picture.
-        if (background.sprite != defaultSprite && !ShowsVideo())
-        {
-            properties.SetTexture("_MainTex", background.sprite.texture);
-            background.SetPropertyBlock(properties);
-        }
         outside.SetPropertyBlock(properties);
     }
 }

@@ -159,7 +159,8 @@ public static class MajdataMineRuntime
         SlideDrop slide = drop as SlideDrop;
         if (slide != null) LayerStar(slide.star_slide, slide.sortIndex);
         WifiDrop wifi = drop as WifiDrop;
-        if (wifi != null) foreach (GameObject movingStar in Private<GameObject[]>(wifi, "star_slide")) LayerStar(movingStar, wifi.sortIndex);
+        // The next slide is 5 layers up, which leaves room to keep the three stars apart.
+        if (wifi != null) for (int i = 0; i < 3; i++) LayerStar(Private<GameObject[]>(wifi, "star_slide")[i], wifi.sortIndex + i);
         MineState state;
         if (!States.TryGetValue(drop, out state)) return;
         TapDrop tap = drop as TapDrop;
@@ -182,8 +183,32 @@ public static class MajdataMineRuntime
         else counter.tapCount++;
     }
 
+    // Notes switch their guide on while they are still small in the middle. After a start or a scroll into
+    // the middle of a chart, notes that are already further out would never get theirs.
+    private static bool MissedGuide(float time, float speed)
+    {
+        if (Clock == null) Clock = GameObject.Find("AudioTimeProvider").GetComponent<AudioTimeProvider>();
+        return speed > 0 && (Clock.AudioTime - time) * speed + 4.8f >= 1.225f;
+    }
+
+    private static void ShowGuide(NoteDrop drop)
+    {
+        TapDrop tap = drop as TapDrop;
+        StarDrop star = drop as StarDrop;
+        HoldDrop hold = drop as HoldDrop;
+        GameObject line = tap != null ? tap.tapLine : star != null && !star.isNoHead ? star.tapLine : hold != null ? hold.tapLine : null;
+        if (line == null || line.activeSelf) return;
+        if (MissedGuide(drop.time, tap != null ? tap.speed : star != null ? star.speed : hold.speed)) line.SetActive(true);
+    }
+
+    public static void ShowEachLine(EachLineDrop line)
+    {
+        if (MissedGuide(line.time, line.speed)) line.GetComponent<SpriteRenderer>().forceRenderingOff = false;
+    }
+
     public static bool BeforeUpdate(NoteDrop drop)
     {
+        ShowGuide(drop);
         MineState state;
         if (!States.TryGetValue(drop, out state)) return false;
         if (Clock == null) Clock = GameObject.Find("AudioTimeProvider").GetComponent<AudioTimeProvider>();
