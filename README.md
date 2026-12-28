@@ -79,7 +79,11 @@ The changes are in [src/](src/). They patch the compiled Majdata v4.3.1 files, s
 
 v1.0.2 passed its editor, syntax, editor window, and viewer checks. [src/VALIDATION.txt](src/VALIDATION.txt) lists what they cover.
 
-The repository also has a [code map](https://github.com/kioesac/maidit-k/blob/main/graphify-out/GRAPH_REPORT.md) made with Graphify. The ZIP does not include it.
+### Code map
+
+[![Map of the maidit-k source code, with a dot for each part](https://raw.githubusercontent.com/kioesac/maidit-k/main/graphify-out/graph.png)](https://kioesac.github.io/maidit-k/graphify-out/graph.html)
+
+Graphify made this map of the source. [Open the interactive map](https://kioesac.github.io/maidit-k/graphify-out/graph.html) to zoom, search, and click the parts, or read the [report](https://github.com/kioesac/maidit-k/blob/main/graphify-out/GRAPH_REPORT.md). The ZIP does not include it.
 
 ## Credits and license
 

@@ -110,4 +110,4 @@ _Questions this graph is uniquely positioned to answer:_
 - External Unity, Majdata, .NET, and Mono.Cecil references are included as references, without indexing their binaries. Dynamic IL hooks and reflection calls are not a complete runtime call graph.
 - The graph excludes runtime files, charts, personal settings/autosaves, documentation interpretation, and Graphify caches.
 - Ten parser-resolved call edges are marked INFERRED with confidence 0.85; they are not semantic model output.
-- Only `graph.json`, `graph.html`, and `GRAPH_REPORT.md` are intended for Git. The project's `.gitignore` excludes this folder's local state and caches.
+- Only `graph.json`, `graph.html`, `graph.png`, and `GRAPH_REPORT.md` are intended for Git. The project's `.gitignore` excludes this folder's local state and caches.
