@@ -15,7 +15,7 @@ using System.Text;
 internal static class VerifySyntax
 {
     private static int Checks;
-    private static MethodInfo Serialize, GetNotes, DetectShape;
+    private static MethodInfo Serialize, GetNotes, DetectShape, GetSegments;
     private static FieldInfo NoteList;
     private static object Loader;
     private static HashSet<string> Prefabs;
@@ -48,6 +48,7 @@ internal static class VerifySyntax
         GetNotes = editor.GetType("MajdataEdit.SimaiTimingPoint", true).GetMethod("getNotes");
         Type viewer = Load(Path.Combine(directory, "MajdataView_Data", "Managed", "Assembly-CSharp.dll")).GetType("JsonDataLoader", true);
         Loader = FormatterServices.GetUninitializedObject(viewer);
+        GetSegments = Load(Path.Combine(directory, "MajdataView_Data", "Managed", "MajdataMineRuntime.dll")).GetType("MajdataSlidePath", true).GetMethod("GetSegments");
         DetectShape = viewer.GetMethod("detectShapeFromText", BindingFlags.Instance | BindingFlags.NonPublic);
         Prefabs = new HashSet<string>(((IDictionary)viewer.GetField("SLIDE_PREFAB_MAP", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null)).Keys.Cast<string>());
     }
@@ -55,6 +56,11 @@ internal static class VerifySyntax
     // The steps of the viewer's InstantiateStarGroup up to the prefabs, with its own shape test. Throws where it throws.
     private static void ViewSlide(string content)
     {
+        if (content.IndexOfAny("ABCDE".ToCharArray()) >= 0)
+        {
+            if (((IList)GetSegments.Invoke(null, new object[] { content, 1.0, 1.0, 120f })).Count == 0) throw new Exception("touch slide");
+            return;
+        }
         int position = content[0] - '0', at = 1, timed = 0, shapes = 0;
         while (at < content.Length)
         {
@@ -185,7 +191,26 @@ internal static class VerifySyntax
         note("19", "BadButton", "button 9 is not 1 to 8 in 19");
         note("A9", "BadTouch", "touch area A needs a number 1 to 8 in A9");
         note("B", "BadTouch", "touch area B needs a number 1 to 8 in B");
-        note("A1-5[4:1]", "Unexpected", "unexpected \"A\" in A1-5[4:1]");
+        note("A9-5[4:1]", "BadTouch", "touch area A needs a number 1 to 8 in A9-5[4:1]");
+        note("1-B[4:1]", "BadTouch", "touch area B needs a number 1 to 8 in 1-B[4:1]");
+        note("1-B9[4:1]", "BadTouch", "touch area B needs a number 1 to 8 in 1-B9[4:1]");
+        note("B1-[4:1]", "NoEnd", "missing button after \"-\" in B1-[4:1]");
+        note("1VB3[4:1]", "NoEnd", "missing button after \"VB3\" in 1VB3[4:1]");
+        note("B1-5", "NoDuration", "missing duration such as [4:1] in B1-5");
+        note("B1w5[4:1]", "TouchShape", "w cannot use a touch area in B1w5[4:1]");
+        foreach (string shape in new[] { "p", "q", "pp", "qq", "s", "z", "w" })
+        {
+            note("B1" + shape + "B5[4:1]", "TouchShape", shape + " cannot use a touch area in B1" + shape + "B5[4:1]");
+            note("1" + shape + "E5[4:1]", "TouchShape", shape + " cannot use a touch area in 1" + shape + "E5[4:1]");
+        }
+        foreach (string close in new[] { "A1-1", "1-A1", "B1-B1", "C-C", "B1VB1B2" }) note(close + "[4:1]", "BadSlide", "impossible slide " + close + " in " + close + "[4:1]");
+        foreach (string middle in new[] { "Cv1", "B1vC", "C>1", "1<C", "B1^C" }) note(middle + "[4:1]", "BadSlide", "impossible slide " + middle + " in " + middle + "[4:1]");
+        note("B1-B52[4:1]", "MissingSeparator", "missing \"/\" or \",\" before 2[4:1] in B1-B52[4:1]");
+        note("C3-5[4:1]", "MissingSeparator", "missing \"/\" or \",\" before 3-5[4:1] in C3-5[4:1]");
+        note("B1f-5[4:1]", "Unexpected", "unexpected \"f\" in B1f-5[4:1]");
+        note("B1-5-B3[4:1]-7", "BadChain", "one duration at the end or one for each part is needed in B1-5-B3[4:1]-7");
+        Broken("(120){4}B1-5[4:1]*B1-4[4:1],3,E", "AfterStar", "*B1-4[4:1]", "\"*\" must be followed by a slide without a start button in *B1-4[4:1]");
+        Broken("(120){4}B1-5[4:1]*-B1[4:1],3,E", "BadSlide", "-B1[4:1]", "impossible slide B1-B1 in -B1[4:1]");
         note("1//2", "EmptyPart", "empty note next to \"/\" in 1//2");
         note("1/", "EmptyPart", "empty note next to \"/\" in 1/");
         note("1g-5[4:1]", "Unexpected", "unexpected \"g\" in 1g-5[4:1]");
@@ -266,9 +291,39 @@ internal static class VerifySyntax
         return possible;
     }
 
+    // Every pair of places with at least one touch area, and some with a third place for V.
+    private static List<string> TouchShapes()
+    {
+        string[] places = new[] { "", "A", "B", "D", "E" }.SelectMany(area => Enumerable.Range(1, 8).Select(number => area + number)).Append("C").ToArray();
+        List<string> possible = new List<string>();
+        for (int a = 0; a < places.Length; a++)
+            for (int b = 0; b < places.Length; b++)
+                foreach (string mark in new[] { "-", "v", "<", ">", "^", "V" + places[(a * 7 + b * 3) % places.Length] })
+                {
+                    string path = places[a] + mark + places[b], chart = "(120){4}" + path + "[4:1],1,E";
+                    if (path.IndexOfAny("ABCDE".ToCharArray()) < 0) continue;
+                    bool plays = Play(chart) == 2;
+                    List<SyntaxProblem> problems = MajdataSyntaxChecker.Check(chart);
+                    Check(plays ? problems.Count == 0 : problems.Count == 1 && problems[0].Code == "BadSlide" && problems[0].Detail == path, "touch slide agrees with the viewer: " + path + " " + List(chart));
+                    if (plays) possible.Add(path);
+                }
+        Check(possible.Count > 7000, "most touch slides are possible: " + possible.Count);
+        return possible;
+    }
+
     private static List<string> ValidNotes(List<string> shapes)
     {
         List<string> notes = new List<string>();
+        List<string> touches = TouchShapes();
+        for (int i = 0; i < touches.Count; i += 11)
+        {
+            string shape = touches[i], duration = Durations[i % Durations.Length];
+            int head = shape.IndexOfAny("-v<>^V".ToCharArray());
+            notes.Add(shape + duration + new[] { "", "m", "b", "mb" }[i % 4]);
+            notes.Add(shape.Insert(head, new[] { "b", "x", "m", "$", "!", "?", "bm" }[i % 7]) + new[] { "", "m", "b" }[i % 3] + duration);
+            notes.Add(shape + "[4:1]*" + shape.Substring(head) + "[8:1]m");
+        }
+        notes.AddRange(new[] { "1-B4-7[4:1]", "B1-5p2[4:1]", "1p5-B2[4:1]", "B1-5[8:1]w1[8:1]".Replace("w1", "-1"), "1VB73[4:1]", "B1V35[4:1]", "C1-5[4:1]", "C2-B5[4:1]", "1-C1[4:1]", "1VC5[4:1]", "1VC1[4:1]", "1VC15[4:1]", "1-C2-5[4:1]", "B1*-5[4:1]", "C*-5[4:1]*-4[4:1]", "Ch[4:1]*-5[4:1]", "B1-5[4:1]/1-4[4:1]", "E1-E3[4:1]/E5-D7[4:1]", "1/B1-5[4:1]*-4[4:1]*vB5[4:1]", "D1 - B 5 [4:1]" });
         foreach (string button in new[] { "1", "8", "A1", "B8", "C", "C1", "C2", "D4", "E5" })
             foreach (string modifier in new[] { "", "b", "x", "f", "m", "bx", "xb", "bm", "mbx", "$", "$$" })
             {

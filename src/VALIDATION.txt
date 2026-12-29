@@ -1,10 +1,10 @@
-maidit-k v1.0.2 - validation
+maidit-k v1.0.3 - validation
 Validated against the supplied Majdata v4.3.1 build.
 
 Original archive SHA-256:
 39ED70988014D10F6A2FB3A8019CC21BF31F9C577BE261200F5429F3C61CB5D1
 
-1274 editor checks passed:
+38203 editor checks passed:
   - Original charts produce the same parsed notes and sound events.
   - Mine taps, holds, touches, touch holds, stars, and wifi slides parse.
   - Mine flags survive serialized chart output.
@@ -23,15 +23,24 @@ Original archive SHA-256:
     ordinary and mine paths, and retain their complete shared duration.
   - Explicit per-segment timing is retained. Incomplete/invalid chain
     text safely falls back to the editor's existing single-line preview.
+  - The preview bar skips what is out of sight without losing long holds,
+    slides, or fireworks that began earlier.
+  - Touch slides follow the sensors of the guide they were planned with,
+    turn the right way, and share their time by their arrows. The slides
+    after a * keep the start area.
+  - All five mirror and rotate menu items move the arrows of slides to
+    the mirrored or turned places, for 25 places and four shapes.
 
-82638 mine shortcut and wording checks passed:
+229684 mine shortcut and wording checks passed:
   - Every note form turns into a mine and back without other changes.
   - Every message has English, Chinese, and Japanese wording.
 
-96077 syntax checks passed:
+111509 syntax checks passed:
   - Each kind of mistake is reported with its line and broken text.
-  - 24027 valid notes give no error, and 40000 random edits are compared
+  - 26576 valid notes give no error, and 40000 random edits are compared
     with the parser of the app.
+  - Every pair of places with a touch area is compared with what the
+    viewer can draw.
 
 16 update checks passed:
   - Damaged, incomplete, foreign, and unsafe downloads are refused.
@@ -41,10 +50,10 @@ Original archive SHA-256:
   - Outside these checks, a copy of the app updated itself from a local
     stand-in for GitHub and opened again.
 
-105 real editor UI checks passed:
+114 real editor UI checks passed:
   - The actual editor starts and handles an empty-window resize.
   - The renamed maidit-k.exe launcher loads the editor and resources.
-  - The maidit-k v1.0.2 title is retained at startup and with all three
+  - The maidit-k v1.0.3 title is retained at startup and with all three
     normal/mine/mixed chart fixtures open.
   - Normal, mine-only, and mixed chart folders open with generated OGG
     audio using the editor's real initFromFile path.
@@ -55,10 +64,10 @@ Original archive SHA-256:
     with no green waveform pixels, and the screenshot's three chain
     spans appear on their own rows, with no extra destination span.
   - Mine chain spans use the purple mine marker color, #B46BFF.
-  - The settings window shows both background dims and the window fill
-    option in English, Chinese, and Japanese, and saves them. Invalid
+  - The settings window shows both background dims, the window fill,
+    and the recording-only video option in English, Chinese, and Japanese, and saves them. Invalid
     text keeps the old value, and old settings files still load.
-  - The request sent to the viewer carries both new settings.
+  - The request sent to the viewer carries the new settings.
   - Scrolling sends the newest position to a stand-in viewer, and a slow
     viewer does not slow down the editor.
   - Start, pause, resume, and stop reach the viewer in the right order,
@@ -68,11 +77,11 @@ Original archive SHA-256:
   - The mine key, the Edit and Tools menu items, and the syntax window
     work on a real chart.
 
-About 2600 Unity player integration checks passed with Direct3D 11
+About 4300 Unity player integration checks passed with Direct3D 11
 enabled (some run once per frame, so the number varies):
   - All mine objects load and use mine sprites and guides.
   - Mine taps, forced stars, slide heads, and holds use the existing hit
-    effect manager, including break effects for break mines.
+    effect manager. b has no effect on a mine.
   - Holds and touch holds show ordinary hold glow. Hold shine retains
     the mine artwork; EX/break appearance remains a mine appearance.
   - Touches and touch holds spawn the ordinary touch completion effect.
@@ -81,10 +90,10 @@ enabled (some run once per frame, so the number varies):
   - Chain segments disappear at their individual ends and count once,
     with the ordinary judgment shown at the final segment only.
   - Mine objects expire at their ends, including after a forward seek.
-  - Break mine touch and touch hold counts match chart totals.
+  - Mine touch and touch hold counts match chart totals.
   - Three passes cover smooth tracing, stepped tracing, and a direct
     seek beyond the chart. Final cumulative autoplay counts match totals:
-      TAP 36/36, HOLD 6/6, SLIDE 15/15, TOUCH 3/3, BREAK 12/12.
+      TAP 39/39, HOLD 12/12, SLIDE 15/15, TOUCH 6/6, BREAK 0/0.
   - With the window fill on, video and image backgrounds cover wide,
     square, tall, and ultra-wide windows, with the inside and outside
     dims applied to their own areas. Pause and continue keep the look.
@@ -105,6 +114,18 @@ enabled (some run once per frame, so the number varies):
     may be one frame off in their turn.
   - Scrubbing leaves no blank frame and no extra objects behind, and
     works from a fresh viewer, after Stop, after Pause, and while playing.
+  - Scrolling glides forward to the exact position without leaving notes
+    behind, and playing starts at the real position.
+  - 300 scroll requests that arrive while the viewer looks for one all
+    move the picture.
+  - A scroll request that arrives before the scene is loaded waits for it.
+  - With "Show video only when recording" on, playing and scrolling show
+    the cover, and the record mode shows the video.
+  - Touch slides look the same in a play and while scrubbing at 29 times,
+    smooth and stepped. Their start has five parts, closes like a touch,
+    and counts as a touch. B1 is not button 1 for double stars.
+  - Break touches and break touch holds use their own pictures, and count
+    as breaks in a play and while scrubbing.
   - No exceptions were logged during the final run.
 
 The ready-to-run application contains no verification hooks or assemblies.

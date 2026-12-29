@@ -1,0 +1,38 @@
+maidit-k v1.0.3 - TOUCH SLIDES [EXPERIMENT]
+
+Touch slides are an experiment. They may change in a later version.
+
+A slide can start, bend, or end on a touch area. Write the area where a
+normal slide has a button number.
+
+Touch areas: A1 to A8, B1 to B8, C, D1 to D8, and E1 to E8.
+
+Examples:
+  B1-5[4:1]          Straight, from touch area B1 to button 5
+  1-B5[4:1]          Straight, from button 1 to touch area B5
+  C-A3[4:1]          Straight, from the center to A3
+  B7vB1[4:1]         Bends in the center
+  B1V35[4:1]         Bends at button 3, ends at button 5
+  1VB73[4:1]         Bends at B7, ends at button 3
+  B1>B3[4:1]         Circle that leaves to the right. < leaves to the
+                     left
+  E3^E1[4:1]         Circle, the shorter way
+  1-B4-7[4:1]        Slide chain through B4
+  B1-5p2[4:1]        After a button, every normal shape works
+  B1-5[4:1]*-4[4:1]  Two slides from B1
+
+Rules:
+  - The shapes are - v V < > and ^. The shapes p q pp qq s z and w work
+    between buttons only.
+  - C works with - and V only.
+  - Two points that are too close, like A1-1, are an error.
+  - b, m, x, !, ?, $, and every duration format work as on normal slides.
+  - The start is a touch note with five parts. It counts as a touch, or
+    as a break with b.
+  - With smooth slide animation off, the arrows disappear one sensor at
+    a time. Each arrow belongs to its closest sensor. AstroDX has the
+    same rule, but the exact arrows can differ.
+
+Tools > Syntax Check shows what is wrong with a slide.
+
+Other maimai chart apps may not open charts with touch slides.

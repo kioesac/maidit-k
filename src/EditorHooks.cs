@@ -3,11 +3,14 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Net.NetworkInformation;
 using System.Reflection;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -75,6 +78,8 @@ public static class MajdataEditorHooks
             check.Stop();
             int found = MajdataSyntaxChecker.Check(ChartText(editor)).Count(problem => !problem.IsWarning);
             errors.Content = found == 0 ? null : string.Format(MajdataText.Get("ErrorCount"), found);
+            // The viewer reads an opened or changed chart now, so the first scroll does not have to wait for it.
+            Moved(editor);
         };
         check.Tick += (sender, e) => count();
         box.TextChanged += (sender, e) => { ChartChanged = true; check.Stop(); check.Start(); };
@@ -129,6 +134,20 @@ public static class MajdataEditorHooks
         return start.GetPositionAtOffset(low).GetInsertionPosition(LogicalDirection.Forward);
     }
 
+    private static object[] Drawn;
+
+    // One scroll step draws the bar once for the cursor and once for the music, often with nothing new in between.
+    public static bool BarIsCurrent(Window editor)
+    {
+        Type process = editor.GetType().Assembly.GetType("MajdataEdit.SimaiProcess");
+        int music = (int)Get(editor, "bgmStream");
+        object[] state = { Bass.BASS_ChannelGetPosition(music), Get(editor, "deltatime"), Get(editor, "ghostCusorPositionTime"), Get(editor, "playStartTime"),
+            Get(editor, "WaveBitmap"), ((Array)Get(editor, "waveRaws")).GetValue(0), process.GetField("notelist", Any).GetValue(null), process.GetField("timinglist", Any).GetValue(null) };
+        if (Drawn != null && Drawn.SequenceEqual(state)) return true;
+        Drawn = state;
+        return false;
+    }
+
     // Called after every move of the music position. Waiting for the current action skips the half-open chart while a file loads.
     public static void Moved(Window editor)
     {
@@ -149,14 +168,13 @@ public static class MajdataEditorHooks
                 { "noteSpeed", Get(setting, "playSpeed") }, { "touchSpeed", Get(setting, "touchSpeed") },
                 { "smoothSlideAnime", Get(setting, "SmoothSlideAnime") }, { "comboStatusType", Get(setting, "comboStatusType") },
                 { "backgroundCover", Get(setting, "backgroundCover") }, { "backgroundCoverOutside", Get(setting, "backgroundCoverOutside") },
-                { "videoFillsWindow", Get(setting, "videoFillsWindow") } }));
+                { "videoFillsWindow", Get(setting, "videoFillsWindow") }, { "videoOnlyWhenRecording", Get(setting, "videoOnlyWhenRecording") } }));
             // The next start must first clear the viewer, exactly as it does after playing.
             SetState(editor, Playing);
             Signal.Set();
         }));
     }
 
-    // Called after the app picks its language.
     // The sound starts tens of milliseconds after BASS is told to play. A clock read before that puts the picture ahead.
     public static DateTime MusicClock(Window editor)
     {
@@ -167,6 +185,14 @@ public static class MajdataEditorHooks
         return DateTime.Now;
     }
 
+    // Slides that start on a touch area sound like a touch.
+    public static void StartSound(object sound, bool on, object note, string name)
+    {
+        bool touch = (char)note.GetType().GetField("touchArea").GetValue(note) != ' ';
+        sound.GetType().GetField(touch ? "hasTouch" : name).SetValue(sound, on);
+    }
+
+    // Called after the app picks its language.
     public static void LanguageChanged() { MajdataText.Language = LocalizeDictionary.Instance.Culture.Name; }
 
     private static void SetState(Window editor, int state)
@@ -204,15 +230,34 @@ public static class MajdataEditorHooks
     // Only the newest position is sent, so the viewer never falls behind a fast scroll.
     private static void Send(Window editor)
     {
+        bool failed = false;
         while (Signal.WaitOne())
+        {
             lock (Sending)
             {
                 string request = Interlocked.Exchange(ref Pending, null);
                 if (request == null) continue;
-                try { Client.PostAsync("http://localhost:8013/", new StringContent(request)).GetAwaiter().GetResult().Dispose(); }
-                // Without a viewer there is nothing to clear before the next start.
-                catch (HttpRequestException) { SetState(editor, Stopped); }
+                try
+                {
+                    // Windows needs seconds to refuse a connection, and the editor would wait for this lock.
+                    if (!IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(place => place.Port == 8013)) throw new HttpRequestException();
+                    Client.PostAsync("http://localhost:8013/", new StringContent(request)).GetAwaiter().GetResult().Dispose();
+                    if (failed) SetState(editor, Playing);
+                    failed = false;
+                }
+                catch (Exception e) when (e is HttpRequestException || e is TaskCanceledException)
+                {
+                    // Without a viewer there is nothing to clear before the next start.
+                    SetState(editor, Stopped);
+                    // A viewer that is still starting gets the position later, unless there is a newer one.
+                    failed = Process.GetProcessesByName("MajdataView").Length > 0;
+                    if (failed) Interlocked.CompareExchange(ref Pending, request, null);
+                }
             }
+            if (!failed) continue;
+            Thread.Sleep(250);
+            Signal.Set();
+        }
     }
 
     // Every other request waits for a scroll that is on its way and drops one that is not sent yet.

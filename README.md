@@ -1,13 +1,13 @@
 # maidit-k
 
-maidit-k is kioesac's customized version of Majdata v4.3.1, a chart editor and viewer for maimai charts. It adds mine notes, a preview that follows your scrolling, a syntax check, and a background that can fill the whole viewer window. It is free to use.
+maidit-k is kioesac's customized version of Majdata v4.3.1, a chart editor and viewer for maimai charts. It adds mine notes, touch slides, a preview that follows your scrolling, a syntax check, and a background that can fill the whole viewer window. It is free to use.
 
-The current version is v1.0.2. The [update log](update-log.txt) lists what changed.
+The current version is v1.0.3. The [update log](update-log.txt) lists what changed.
 
 ## Download
 
 1. Install the [.NET 6 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/6.0) for Windows if you do not have it.
-2. Download [maidit-k-v1.0.2.zip](https://github.com/kioesac/maidit-k/releases/download/v1.0.2/maidit-k-v1.0.2.zip).
+2. Download [maidit-k-v1.0.3.zip](https://github.com/kioesac/maidit-k/releases/download/v1.0.3/maidit-k-v1.0.3.zip).
 3. Extract the whole folder and keep its files together.
 4. Run `maidit-k.exe`.
 
@@ -21,7 +21,7 @@ This repository holds only the source, artwork, and documentation. You need the 
 
 ### Mine notes
 
-Add a lowercase `m` to turn a note into a mine. This works for taps, holds, touches, touch holds, stars, slides, slide chains, and wifi slides. Mines are purple in the viewer and in the preview bar.
+Add a lowercase `m` to turn a note into a mine. This works for taps, holds, touches, touch holds, stars, slides, slide chains, and wifi slides. Mines are purple in the viewer and in the preview bar. A mine is never a break, so `1bm` is the same as `1m`.
 
 ```text
 1m              Mine tap
@@ -35,9 +35,22 @@ Select notes and press Ctrl+M to turn them into mines, and press it again to tur
 
 [MINE-NOTES.txt](MINE-NOTES.txt) has the full syntax.
 
+### Touch slides [EXPERIMENT]
+
+Touch slides are an experiment and may change in a later version. A slide can start, bend, or end on a touch area. The start is a touch note with five parts.
+
+```text
+B1-5[4:1]       From touch area B1 to button 5
+1-B5[4:1]       From button 1 to touch area B5
+1VB73[4:1]      Bends at B7 and ends at button 3
+E3>E1[4:1]      Circle from E3 to E1
+```
+
+This works with the shapes `-` `v` `V` `<` `>` and `^`. Other maimai chart apps may not open charts with touch slides. [TOUCH-SLIDES.txt](TOUCH-SLIDES.txt) has the full syntax.
+
 ### Scrolling preview
 
-Scroll or drag the waveform and the viewer shows the notes at that moment, without pressing play. Ctrl+click in the chart text does the same.
+Scroll or drag the waveform and the viewer moves to the notes at that moment, without pressing play. Ctrl+click in the chart text does the same.
 
 ### Syntax check
 
@@ -51,11 +64,12 @@ Double-click a problem to select its text in the chart.
 
 ### Viewer background
 
-The editor settings window has three background settings. Press Stop and then Play after you change them.
+The editor settings window has four background settings. Press Stop and then Play after you change them.
 
 | Setting | What it does |
 |---|---|
 | Video fills whole window | The chart's video covers the whole viewer window. A chart without a video uses its cover image. This is off by default. |
+| Show video only when recording | Playing and scrolling show the cover image. Record mode and exported videos show the video. This is off by default. |
 | Background Dim (inside) | Darkens the background inside the circle. `0` is full brightness and `1` is black. |
 | Background Dim (outside) | Darkens the background outside the circle, on the same scale. It needs `Video fills whole window` to be on. |
 
@@ -77,7 +91,7 @@ The viewer plays charts automatically. It does not judge input, so you cannot pr
 
 The changes are in [src/](src/). They patch the compiled Majdata v4.3.1 files, so this repository does not contain the full Majdata source. [src/README.md](src/README.md) explains how to build and test them.
 
-v1.0.2 passed its editor, syntax, editor window, and viewer checks. [src/VALIDATION.txt](src/VALIDATION.txt) lists what they cover.
+v1.0.3 passed its editor, syntax, editor window, and viewer checks. [src/VALIDATION.txt](src/VALIDATION.txt) lists what they cover.
 
 ### Code map
 

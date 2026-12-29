@@ -55,6 +55,9 @@ $fixtures = @{
 foreach ($name in $fixtures.Keys) {
     $fixtureDirectory = Join-Path $probeDirectory $name
     New-Item -ItemType Directory -Path $fixtureDirectory -Force | Out-Null
+    # The editor opens a chart where the last run left it, which moves closer to the end of the song each time.
+    $lastPosition = Join-Path $fixtureDirectory 'majSetting.json'
+    if (Test-Path -LiteralPath $lastPosition) { Remove-Item -LiteralPath $lastPosition }
     $extension = $tracks[$name][0]
     Copy-Item -LiteralPath (Join-Path $probeDirectory "fixture-$name.$extension") -Destination (Join-Path $fixtureDirectory "track.$extension") -Force
     $content = "&title=Mine Update $name`r`n&artist=Verification`r`n&des=Verification`r`n&first=0`r`n&lv_1=1`r`n&lv_5=1`r`n&inote_1=" + $fixtures[$name] + "`r`n&inote_5=" + $fixtures[$name] + "`r`n"
@@ -105,7 +108,7 @@ $env:MAJDATA_MINE_EDITOR_VERIFY_DIR = $probeDirectory
 $result = Join-Path $probeDirectory 'result.txt'
 if (Test-Path -LiteralPath $result) { Remove-Item -LiteralPath $result }
 $process = Start-Process -FilePath (Join-Path $probeApp 'maidit-k.exe') -WorkingDirectory $probeApp -PassThru
-if (!$process.WaitForExit(45000)) {
+if (!$process.WaitForExit(60000)) {
     $process.Kill()
     throw 'Editor UI verification timed out.'
 }

@@ -80,7 +80,7 @@ internal static class VerifyEditor
     {
         Assembly preview = AssemblyLoadContext.GetLoadContext(editor.Assembly).LoadFromAssemblyPath(Path.Combine(AppDirectory,"MajdataPreview.dll"));
         Type renderer = preview.GetType("MajdataPreviewBar",true);
-        MethodInfo split = renderer.GetMethod("GetSegments");
+        MethodInfo split = preview.GetType("MajdataSlidePath",true).GetMethod("GetSegments");
         Func<string,float,object[]> segments = (text,bpm) => {
             object note = Notes(editor.Parse(text,bpm))[0];
             return Notes(split.Invoke(null,new object[] {Value(note,"noteContent"),Value(note,"slideStartTime"),Value(note,"slideTime"),bpm}));
@@ -119,6 +119,148 @@ internal static class VerifyEditor
             Check(Notes(split.Invoke(null,new object[] {invalid,1.5,1.0,120f})).Length == 0,"incomplete/invalid preview text falls back safely " + invalid);
     }
 
+    private static void CheckTouchSlides(Editor editor)
+    {
+        Type paths = AssemblyLoadContext.GetLoadContext(editor.Assembly).LoadFromAssemblyPath(Path.Combine(AppDirectory,"MajdataPreview.dll")).GetType("MajdataSlidePath",true);
+        Func<string,string,string,string,object[]> arrows = (from,shape,via,to) => { object found = paths.GetMethod("Arrows").Invoke(null,new object[] {from,shape,via,to}); return found == null ? null : Notes(found); };
+        Func<object[],string> sensors = list => string.Join(" ",list.Select(a => (string)Value(a,"Sensor")).Where((s,i) => i == 0 || s != (string)Value(list[i - 1],"Sensor")));
+        Func<object,string,float> number = (arrow,field) => (float)Value(arrow,field);
+        // The same arrows as Majdata's own straight slide.
+        object[] line = arrows("1","-","","5");
+        Check(line.Length == 19 && Math.Abs(number(line[0],"X") - 1.657) < 0.03 && Math.Abs(number(line[0],"Y") - 4.012) < 0.03 && Math.Abs(number(line[0],"Angle") + 112.5) < 0.01,"straight arrows stand like Majdata's");
+        // The sensors in the approved guide picture. Circles inside only touch the edge of the E sensors, so theirs depend on the exact step.
+        foreach (var sample in new[] { new { Text="B1-5",Sensors="B1 C B5 A5" }, new { Text="1-B5",Sensors="A1 B1 C B5" }, new { Text="C-C",Sensors="" }, new { Text="B7vB1",Sensors="B7 C B1" }, new { Text="1VB73",Sensors="A1 E1 B8 B7 C B3 A3" }, new { Text="B1V35",Sensors="B1 B2 E3 A3 D4 E4 A4 E5 D5 A5" }, new { Text="E1-E4",Sensors="E1 B1 C B3 E4" }, new { Text="B1<5",Sensors="B1 E1 B8 E8 A7 D7 A6 D6 A5" } })
+        {
+            object[] parts = Notes(paths.GetMethod("GetSegments").Invoke(null,new object[] {sample.Text + "[4:1]",1.0,1.0,120f}));
+            string found = parts.Length == 0 ? "" : sensors(arrows((string)Value(parts[0],"From"),(string)Value(parts[0],"Shape"),(string)Value(parts[0],"Via"),(string)Value(parts[0],"To")));
+            Check(found == sample.Sensors,"sensors of " + sample.Text + ": " + found);
+        }
+        // Circles: the way round, and the distance from the middle.
+        foreach (var sample in new[] { new { Text="B1>B3",Way=-90 }, new { Text="B1<B3",Way=270 }, new { Text="B4>B6",Way=270 }, new { Text="B4<B6",Way=-90 }, new { Text="B1^B3",Way=-90 }, new { Text="B1^B7",Way=90 }, new { Text="B8^B2",Way=-90 }, new { Text="B1^B5",Way=-180 }, new { Text="B5^B1",Way=180 }, new { Text="B2>B2",Way=-360 }, new { Text="E1>8",Way=-337 } })
+        {
+            string from = sample.Text.Substring(0,2), to = sample.Text.Substring(3);
+            object[] found = arrows(from,sample.Text.Substring(2,1),"",to);
+            double turned = 0, before = 0;
+            float[] start = (float[])paths.GetMethod("Position").Invoke(null,new object[] {from}), end = (float[])paths.GetMethod("Position").Invoke(null,new object[] {to});
+            before = Math.Atan2(start[1],start[0]);
+            foreach (double angle in found.Select(a => Math.Atan2(number(a,"Y"),number(a,"X"))).Append(Math.Atan2(end[1],end[0])))
+            {
+                turned += Math.IEEERemainder(angle - before,2 * Math.PI);
+                before = angle;
+            }
+            Check(Math.Abs(turned * 180 / Math.PI - sample.Way) < 1,sample.Text + " turns " + sample.Way + " degrees, not " + turned * 180 / Math.PI);
+        }
+        object[] ring = arrows("B1",">","","B5");
+        Check(ring.All(a => Math.Abs(Math.Sqrt(number(a,"X") * number(a,"X") + number(a,"Y") * number(a,"Y")) - 2.3) < 0.01),"a circle inside keeps its distance");
+        // The bar uses the time of every part.
+        object chain = Notes(editor.Parse("1-B4-7[4:1]"))[0];
+        object[] split = Notes(paths.GetMethod("GetSegments").Invoke(null,new object[] {Value(chain,"noteContent"),1.5,1.0,120f}));
+        double first = arrows("1","-","","B4").Length + 1, second = arrows("B4","-","","7").Length + 1;
+        Check(split.Length == 2 && Math.Abs((double)Value(split[0],"Duration") - first / (first + second)) < 1e-9 && Math.Abs((double)Value(split[1],"Time") + (double)Value(split[1],"Duration") - 2.5) < 1e-9,"the bar splits a touch slide chain by its arrows");
+        // Arrows go together with their sensor, and all are gone at the end.
+        List<int> steps = (List<int>)paths.GetMethod("Steps").Invoke(null,new[] {paths.GetMethod("Arrows").Invoke(null,new object[] {"1","-","","B5"})});
+        Check(steps[0] == 0 && steps.SequenceEqual(steps.OrderBy(s => s)) && steps.Last() == steps.Count - 1 && steps.Distinct().Count() == 5,"arrows disappear one sensor at a time " + string.Join(" ",steps));
+        // Slides after a * start on the same area.
+        foreach (var sample in new[] { new { Text="B1b-5[4:1]*-4[4:1]",Second="B1-4[4:1]" }, new { Text="C1-5[4:1]*-B4[4:1]m",Second="C-B4[4:1]" }, new { Text="E3*-4[4:1]",Second="E3-4[4:1]" }, new { Text="1-5[4:1]*-4[4:1]",Second="1-4[4:1]" } })
+        {
+            object[] notes = Notes(editor.Parse(sample.Text));
+            Check(notes.Length == 2 && (string)Value(notes[1],"noteContent") == sample.Second && (bool)Value(notes[1],"isSlideNoHead") && (char)Value(notes[1],"touchArea") == (char)Value(notes[0],"touchArea"),"the second slide keeps the start of " + sample.Text + ": " + Value(notes[1],"noteContent"));
+        }
+        // The start sounds like a touch, and the way like a slide.
+        foreach (var sample in new[] { new { Text="B1-5[4:1]",Sounds="hasAnswer hasSlide hasTouch" }, new { Text="B1x-5[4:1]",Sounds="hasAnswer hasSlide hasTouch" }, new { Text="B1b-5[4:1]",Sounds="hasAnswer hasBreak hasJudgeBreak hasSlide" }, new { Text="B1!-5[4:1]",Sounds="hasSlide" }, new { Text="B1m-5[4:1]",Sounds="hasAnswer hasSlide" }, new { Text="1-B5[4:1]",Sounds="hasAnswer hasJudge hasSlide" } })
+        {
+            string sounds = string.Join(" ",Fields(editor.Sound(sample.Text)).SelectMany(s => s).Where(p => p.Key.StartsWith("has") && (bool)p.Value).Select(p => p.Key).Distinct().OrderBy(n => n));
+            Check(sounds == sample.Sounds,"sounds of " + sample.Text + ": " + sounds);
+        }
+        CheckMirror(editor,paths);
+    }
+
+    // A mirrored or turned slide must take the mirrored or turned way.
+    private static void CheckMirror(Editor editor, Type paths)
+    {
+        MethodInfo handle = editor.Assembly.GetType("MajdataEdit.Mirror",true).GetMethod("NoteMirrorHandle");
+        Func<string,int,string> mirror = (text,type) => (string)handle.Invoke(null,new object[] {text,Enum.ToObject(handle.GetParameters()[1].ParameterType,type)});
+        Func<string,double[][]> way = text => {
+            object[] parts = Notes(paths.GetMethod("GetSegments").Invoke(null,new object[] {text,1.0,1.0,120f}));
+            Check(parts.Length == 1,"a mirrored slide can be drawn " + text);
+            Func<string,string> get = field => (string)Value(parts[0],field);
+            return Notes(paths.GetMethod("Arrows").Invoke(null,new object[] {get("From"),get("Shape"),get("Via"),get("To")})).Select(a => new[] {(double)(float)Value(a,"X"),(double)(float)Value(a,"Y")}).ToArray();
+        };
+        Func<double[],int,double[]> move = (p,type) => {
+            double c = Math.Cos(Math.PI / 4), s = type == 3 ? -c : c;
+            return type == 0 ? new[] {-p[0],p[1]} : type == 1 ? new[] {p[0],-p[1]} : type == 2 ? new[] {-p[0],-p[1]} : new[] {p[0] * c - p[1] * s,p[0] * s + p[1] * c};
+        };
+        string[] places = "1 2 3 4 5 6 7 8 A1 A6 B2 B3 B7 D1 D2 D3 D4 D5 D6 D7 D8 E1 E3 E6 E7".Split(' ');
+        foreach (string from in places)
+            foreach (string to in places)
+                foreach (string shape in new[] {"-","<",">","VB4"})
+                    for (int type = 0; type < 5; type++)
+                    {
+                        string text = from + shape + to + "[4:1]";
+                        if (Notes(paths.GetMethod("GetSegments").Invoke(null,new object[] {text,1.0,1.0,120f})).Length == 0) continue;
+                        string turned = mirror(text,type);
+                        double[][] before = way(text), after = way(turned);
+                        Check(before.Length == after.Length && before.Zip(after,(p,q) => { double[] m = move(p,type); return Math.Abs(m[0] - q[0]) + Math.Abs(m[1] - q[1]); }).Max() < 0.001,"menu " + type + " turns " + text + " into " + turned);
+                    }
+        // Text around a slide, the slides after a *, and the middle.
+        foreach (var sample in new[] { new { Text="(120){4}<HS*2>D3>5[4:1]*>7[4:1]/1,",Type=0,Result="(120){4}<HS*2>D7>4[4:1]*>2[4:1]/8," }, new { Text="2b>5[4:1]*<7[4:1],",Type=3,Result="3b<6[4:1]*>8[4:1]," }, new { Text="C1-5[4:1]/C2/1-C[4:1]/1-C1-3[4:1]",Type=3,Result="C1-6[4:1]/C2/2-C[4:1]/2-C1-4[4:1]" }, new { Text=">5[4:1]",Type=1,Result=">8[4:1]" }, new { Text="1h[4:1]/B3/D3f/12",Type=0,Result="8h[4:1]/B6/D7f/87" } })
+            Check(mirror(sample.Text,sample.Type) == sample.Result,"menu " + sample.Type + " turns " + sample.Text + " into " + mirror(sample.Text,sample.Type));
+    }
+
+    // The bar skips what is out of sight and thins the wave, without changing what can be seen.
+    private static void CheckBar(Editor editor)
+    {
+        Assembly preview = AssemblyLoadContext.GetLoadContext(editor.Assembly).LoadFromAssemblyPath(Path.Combine(AppDirectory,"MajdataPreview.dll"));
+        Type renderer = preview.GetType("MajdataPreviewBar",true);
+        Func<string,double,double> away = (text,now) => {
+            object timing = Activator.CreateInstance(editor.Timing,new object[] {1.0,0,0,text,120f,1f});
+            return (double)renderer.GetMethod("AwayNotes").Invoke(null,new object[] {1.0,now,text,120f,timing});
+        };
+        // The text, and when its last visible part ends.
+        var ends = new[] { new { Text="1",End=1.0 }, new { Text="1/2h[1:4]",End=9.0 }, new { Text="Ch[1:4]",End=9.0 }, new { Text="1-5[1:4]",End=9.5 }, new { Text="1-5[4:1]*-4[1:4]",End=9.5 }, new { Text="C1f",End=2.0 }, new { Text="Chf[1:4]",End=10.0 } };
+        for (int again = 0; again < 2; again++)
+            foreach (var note in ends)
+            {
+                Check(Math.Abs(away(note.Text,0.25) - 0.75) < 1e-9,"a coming note keeps its distance " + note.Text);
+                Check(away(note.Text,note.End - 0.01) < 0.0101,"a note is near until its last part ends " + note.Text);
+                Check(Math.Abs(away(note.Text,note.End + 10) - 9) < 1e-6,"a note is far after its last part " + note.Text + " " + away(note.Text,note.End + 10));
+            }
+        foreach (string endless in new[] {"1h[0:1]","1h[0:0]"}) Check(away(endless,500) == 0,"a hold without a length is always drawn " + endless);
+
+        MethodInfo thin = renderer.GetMethod("Thin");
+        Type point = thin.GetParameters()[0].ParameterType.GetElementType();
+        Assembly drawing = AssemblyLoadContext.GetLoadContext(editor.Assembly).LoadFromAssemblyName(new AssemblyName("System.Drawing.Common"));
+        Type bitmap = drawing.GetType("System.Drawing.Bitmap",true), graphics = drawing.GetType("System.Drawing.Graphics",true), pen = drawing.GetType("System.Drawing.Pen",true);
+        Random random = new Random(3);
+        Array points = Array.CreateInstance(point,14000);
+        for (int i = 0; i < points.Length; i++) points.SetValue(Activator.CreateInstance(point,new object[] {i * 720f / points.Length,(float)(37 + 30 * Math.Sin(i / 900.0) * (random.NextDouble() * 2 - 1))}),i);
+        int[][] pictures = new int[2][];
+        Array thinned = (Array)thin.Invoke(null,new object[] {points});
+        for (int k = 0; k < 2; k++)
+        {
+            object picture = Activator.CreateInstance(bitmap,new object[] {720,75}), draw = graphics.GetMethod("FromImage").Invoke(null,new[] {picture});
+            object gray = Activator.CreateInstance(pen,new[] {renderer.GetMethod("WaveColor").Invoke(null,null),0.05f});
+            graphics.GetMethod("DrawLines",new[] {pen,point.MakeArrayType()}).Invoke(draw,new[] {gray,k == 0 ? points : thinned});
+            graphics.GetMethod("Flush",Type.EmptyTypes).Invoke(draw,null);
+            pictures[k] = new int[720 * 75];
+            for (int i = 0; i < pictures[k].Length; i++) pictures[k][i] = bitmap.GetMethod("GetPixel").Invoke(picture,new object[] {i % 720,i / 720}).GetHashCode();
+        }
+        int different = pictures[0].Where((color,i) => color != pictures[1][i]).Count();
+        Check(thinned.Length <= 4 * 721 && different <= 720 * 75 / 1000,"the thinned wave looks the same: " + thinned.Length + " points, " + different + " pixels differ");
+        Check(((Array)thin.Invoke(null,new object[] {Array.CreateInstance(point,0)})).Length == 0,"an empty wave stays empty");
+    }
+
+    // One note group every second from second 2.
+    private static void WriteChart(Editor editor, string folder, string[] groups)
+    {
+        Directory.CreateDirectory(folder);
+        object[] timings = groups.Select((text,i) => {
+            object timing = Activator.CreateInstance(editor.Timing,new object[] {2.0 + i,0,i,text,120f,1f});
+            return (object)new {time=2.0 + i,currentBpm=120f,HSpeed=1f,rawTextPositionY=i,noteList=Fields(editor.Timing.GetMethod("getNotes").Invoke(timing,null))};
+        }).ToArray();
+        File.WriteAllText(Path.Combine(folder,"chart.json"),JsonSerializer.Serialize(new {title="Touch slides",artist="Test",designer="Test",difficulty="MASTER",level="1",diffNum=4,timingList=timings}));
+    }
+
     private static int Main(string[] args)
     {
         AppDirectory = Path.GetFullPath(args[0]);
@@ -155,12 +297,17 @@ internal static class VerifyEditor
             Check(notes.Length == sample.Count,"mine count " + sample.Text);
             Check((bool)Value(notes[0],"isMine") == sample.Head,"head flag " + sample.Text);
             Check((bool)Value(notes[0],"isSlideMine") == sample.Path,"path flag " + sample.Text);
+            Check(!(bool)Value(notes[0],"isBreak"),"a mine is no break " + sample.Text);
             Check(!((string)Value(notes[0],"noteContent")).Contains('m'),"clean slide parser content " + sample.Text);
             string json = JsonSerializer.Serialize(Fields(notes));
             Check(json.Contains("\"isMine\":"),"mine survives JSON " + sample.Text);
             patched.Sound(sample.Text);
             Checks++;
         }
+        // The head and the path are separate: b has no effect only on the part that is a mine.
+        object mineHeadOnly = Notes(patched.Parse("1bm-5[4:1]b"))[0], minePathOnly = Notes(patched.Parse("1b-5[4:1]bm"))[0];
+        Check(!(bool)Value(mineHeadOnly,"isBreak") && (bool)Value(mineHeadOnly,"isSlideBreak"),"a break path stays a break after a mine head");
+        Check((bool)Value(minePathOnly,"isBreak") && !(bool)Value(minePathOnly,"isSlideBreak"),"a break head stays a break before a mine path");
         // Mine path flags are independent of the path shape and the duration
         // spelling. Compare both placements across every existing slide shape.
         string[] paths = { "1-5", "1^3", "1v5", "1<5", "1>5", "1V35", "1p5", "1q5", "1pp5", "1qq5", "1s5", "1z5", "1w5", "1-3-5" };
@@ -216,10 +363,13 @@ internal static class VerifyEditor
         RuntimeHelpers.PrepareMethod(waveform.MethodHandle);
         Check(true,"the complete waveform drawing method compiles in the .NET JIT");
         CheckPreview(patched);
+        CheckTouchSlides(patched);
+        CheckBar(patched);
         Console.WriteLine("PASS: " + Checks + " editor checks (ordinary regression, mine parsing, JSON, sound, gray waveform, chain segment timing).");
         if (args.Length > 2)
         {
             var timings = new List<object>();
+            WriteChart(patched,Path.Combine(Path.GetDirectoryName(args[2]),"touchslides"),new[] {"B1-5[4:1]","1-B5[4:1]","B7b-4[4:1]b","B1m-5m[4:1]","B1-5[4:1]*-4[4:1]/B5","B1-5[4:1]/1-4[4:1]","1-B4-7[4:1]","E3>E1[4:1]","1VB73[4:1]","C-A3[4:1]/D1vD4[4:1]","B1-5p2[4:1]","B1!-5[4:1]","1/5/B1-5[4:1]","1/B1x-5[4:1]","B3^B8[4:1]/B3","B1b/1","Chb[4:1]","E2b/E4b/A1hb[4:1]","B1bm-5[4:1]bm","1m/3bm/B5m/E3bm","Ch[4:1]m/A5h[4:1]bm","1w5[4:1]m/3w7[4:1]bm","1h[4:1]m/5h[4:1]bm"});
             string[] sample = { "1m/5", "2bm", "3$m", "3mh[2:1]", "4bmh[2:1]", "A1m", "Ch[2:1]m", "1m-5m[4:1]", "2-6[4:1]m", "3m-7[4:1]", "4m-6-8[2:1]m", "5mw1[4:1]m", "B2bm", "Ch[4:1]bm", "1/3/5/7" };
             double[] times = {2,2,2,2.1,2.1,2.2,2.3,3,4,5,6,8,8.1,8.2,10};
             for (int i = 0; i < sample.Length; i++)

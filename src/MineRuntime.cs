@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Mine note support for the supplied MajdataView build.
+// Mine note and break touch support for the supplied MajdataView build.
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
@@ -47,15 +47,16 @@ public static class MajdataMineRuntime
 
     public static void Configure(NoteDrop drop, object note)
     {
-        if (!Flag(note, "isMine")) return;
-        bool brk = Flag(note, "isBreak");
+        if (!Flag(note, "isMine"))
+        {
+            if (Flag(note, "isBreak")) ConfigureBreakTouch(drop);
+            return;
+        }
+        Register(drop, false);
         TapDrop tap = drop as TapDrop;
         if (tap != null)
         {
-            bool star = Flag(note, "isForceStar");
-            Register(drop, brk);
-            Sprite sprite = Skin(star ? (brk ? "star_break_mine" : "star_mine") : (brk ? "tap_break_mine" : "tap_mine"));
-            tap.normalSpr = tap.eachSpr = tap.breakSpr = sprite;
+            tap.normalSpr = tap.eachSpr = tap.breakSpr = Skin(Flag(note, "isForceStar") ? "star_mine" : "tap_mine");
             tap.eachLine = tap.breakLine = Skin("Mine");
             tap.isBreak = tap.isEX = tap.isEach = false;
             return;
@@ -63,8 +64,7 @@ public static class MajdataMineRuntime
         HoldDrop hold = drop as HoldDrop;
         if (hold != null)
         {
-            Register(drop, brk);
-            hold.tapSpr = hold.eachSpr = hold.breakSpr = Skin(brk ? "hold_break_mine" : "hold_mine", true);
+            hold.tapSpr = hold.eachSpr = hold.breakSpr = Skin("hold_mine", true);
             hold.eachLine = hold.breakLine = Skin("Mine");
             hold.holdEachEnd = hold.holdBreakEnd = Skin("Hold_Mine_End");
             hold.isBreak = hold.isEX = false;
@@ -75,21 +75,38 @@ public static class MajdataMineRuntime
         TouchDrop touch = drop as TouchDrop;
         if (touch != null)
         {
-            Register(drop, brk);
-            touch.fanNormalSprite = touch.fanEachSprite = Skin(brk ? "touch_break_mine" : "touch_mine");
-            touch.pointNormalSprite = touch.pointEachSprite = Skin(brk ? "touch_break_point_mine" : "touch_point_mine");
-            touch.multTouchNormalSprite = touch.multTouchEachSprite = new[] {
-                Skin(brk ? "touch_break_mine_border_2" : "touch_mine_border_2"),
-                Skin(brk ? "touch_break_mine_border_3" : "touch_mine_border_3") };
+            touch.fanNormalSprite = touch.fanEachSprite = Skin("touch_mine");
+            touch.pointNormalSprite = touch.pointEachSprite = Skin("touch_point_mine");
+            touch.multTouchNormalSprite = touch.multTouchEachSprite = new[] { Skin("touch_mine_border_2"), Skin("touch_mine_border_3") };
             return;
         }
         TouchHoldDrop touchHold = drop as TouchHoldDrop;
         if (touchHold != null)
         {
-            Register(drop, brk);
             for (int i = 0; i < 4; i++) touchHold.TouchHoldSprite[i] = Skin("touchhold_mine_" + i);
-            touchHold.TouchHoldSprite[4] = Skin("touchhold_break_mine");
+            touchHold.TouchHoldSprite[4] = Skin("touchhold_mine_border");
             touchHold.TouchPointSprite = touchHold.TouchPointEachSprite = Skin("touch_point_mine");
+        }
+    }
+
+    // Majdata draws and plays break touches like ordinary ones, but has them as breaks in the total.
+    private static void ConfigureBreakTouch(NoteDrop drop)
+    {
+        TouchDrop touch = drop as TouchDrop;
+        if (touch != null)
+        {
+            Register(drop, true);
+            touch.fanNormalSprite = touch.fanEachSprite = Skin("touch_break");
+            touch.pointNormalSprite = touch.pointEachSprite = Skin("touch_break_point");
+            touch.multTouchNormalSprite = touch.multTouchEachSprite = new[] { Skin("touch_break_border_2"), Skin("touch_break_border_3") };
+        }
+        TouchHoldDrop touchHold = drop as TouchHoldDrop;
+        if (touchHold != null)
+        {
+            Register(drop, true);
+            for (int i = 0; i < 4; i++) touchHold.TouchHoldSprite[i] = Skin("touchhold_break");
+            touchHold.TouchHoldSprite[4] = Skin("touchhold_break_border");
+            touchHold.TouchPointSprite = touchHold.TouchPointEachSprite = Skin("touch_break_point");
         }
     }
 
@@ -97,29 +114,26 @@ public static class MajdataMineRuntime
     {
         if (Flag(note, "isMine"))
         {
-            bool brk = Flag(note, "isBreak");
-            Register(head, brk);
-            head.tapSpr = head.eachSpr = head.breakSpr = Skin(brk ? "star_break_mine" : "star_mine");
-            head.tapSpr_Double = head.eachSpr_Double = head.breakSpr_Double =
-                Skin(brk ? "star_break_double_mine" : "star_mine_double");
+            Register(head, false);
+            head.tapSpr = head.eachSpr = head.breakSpr = Skin("star_mine");
+            head.tapSpr_Double = head.eachSpr_Double = head.breakSpr_Double = Skin("star_mine_double");
             head.eachLine = head.breakLine = Skin("Mine");
             head.isBreak = head.isEX = head.isEach = false;
         }
         if (!Flag(note, "isSlideMine")) return;
-        bool slideBreak = Flag(note, "isSlideBreak");
-        Register(path, slideBreak);
+        Register(path, false);
         SlideDrop slide = path as SlideDrop;
         if (slide != null)
         {
-            slide.spriteNormal = slide.spriteEach = slide.spriteBreak = Skin(slideBreak ? "slide_break_mine" : "slide_mine");
-            slide.star_slide.GetComponent<SpriteRenderer>().sprite = Skin(slideBreak ? "star_break_mine" : "star_mine");
+            slide.spriteNormal = slide.spriteEach = slide.spriteBreak = Skin("slide_mine");
+            slide.star_slide.GetComponent<SpriteRenderer>().sprite = Skin("star_mine");
             slide.isBreak = slide.isEach = false;
             return;
         }
         WifiDrop wifi = path as WifiDrop;
         if (wifi != null)
         {
-            wifi.normalStar = wifi.eachStar = wifi.breakStar = Skin(slideBreak ? "star_break_mine" : "star_mine");
+            wifi.normalStar = wifi.eachStar = wifi.breakStar = Skin("star_mine");
             for (int i = 0; i < 11; i++) wifi.normalSlide[i] = wifi.eachSlide[i] = wifi.breakSlide[i] = Skin("wifi_mine_" + i);
             wifi.isBreak = wifi.isEach = false;
         }
@@ -130,9 +144,9 @@ public static class MajdataMineRuntime
         return (T)target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(target);
     }
 
-    private static void PlayHit(int position, bool isBreak)
+    private static void PlayHit(int position)
     {
-        GameObject.Find("NoteEffects").GetComponent<NoteEffectManager>().PlayEffect(position, isBreak);
+        GameObject.Find("NoteEffects").GetComponent<NoteEffectManager>().PlayEffect(position, false);
     }
 
     private static void PlayTouchEffect(NoteDrop drop, GameObject tapEffect, bool isFirework)
@@ -157,7 +171,11 @@ public static class MajdataMineRuntime
         TouchHoldDrop touchHold = drop as TouchHoldDrop;
         if (touchHold != null) ViewerBackground.Limit(touchHold.mask, touchHold.fans[5].GetComponent<SpriteRenderer>());
         SlideDrop slide = drop as SlideDrop;
-        if (slide != null) LayerStar(slide.star_slide, slide.sortIndex);
+        if (slide != null)
+        {
+            LayerStar(slide.star_slide, slide.sortIndex);
+            ViewerTouchSlide.AfterStart(slide);
+        }
         WifiDrop wifi = drop as WifiDrop;
         // The next slide is 5 layers up, which leaves room to keep the three stars apart.
         if (wifi != null) for (int i = 0; i < 3; i++) LayerStar(Private<GameObject[]>(wifi, "star_slide")[i], wifi.sortIndex + i);
@@ -221,7 +239,7 @@ public static class MajdataMineRuntime
             if (elapsed <= 0) return false;
             if (star == null || !star.isNoHead)
             {
-                PlayHit(star == null ? tap.startPosition : star.startPosition, state.IsBreak);
+                PlayHit(star == null ? tap.startPosition : star.startPosition);
                 Count(state, "tap");
             }
             if (star != null && !star.slide.activeSelf) star.slide.SetActive(true);
@@ -232,7 +250,7 @@ public static class MajdataMineRuntime
         if (hold != null)
         {
             if (elapsed <= hold.LastFor) return false;
-            PlayHit(hold.startPosition, state.IsBreak);
+            PlayHit(hold.startPosition);
             Count(state, "hold");
             UnityEngine.Object.Destroy(hold.tapLine);
             UnityEngine.Object.Destroy(hold.holdEffect);

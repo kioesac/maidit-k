@@ -1,5 +1,44 @@
 maidit-k - update log
 
+v1.0.3 - Touch Slides & Smoother Scrolling
+
+New
+  - [EXPERIMENT] Touch slides. A slide can start, bend, or end on a
+    touch area, like B1-5[4:1], 1VB73[4:1], or 1-B5[4:1]. This works
+    with - v V < > and ^. Touch areas are A1 to A8, B1 to B8, C, D1 to
+    D8, and E1 to E8. See TOUCH-SLIDES.txt.
+  - "Show video only when recording" setting. Playing and scrolling show
+    the cover picture. Record mode and exported videos show the video.
+    This is off by default.
+
+Changed
+  - Mines have a new look: dark to bright purple with a white outline.
+    Mine slides have one purple.
+  - Break touches and break touch holds, like B1b, have the colors of the
+    break tap in the viewer.
+  - The viewer glides to the new position while you scroll, instead of
+    jumping there.
+  - The preview bar draws faster, because it skips what is out of sight.
+  - The viewer shows your changes shortly after you stop typing.
+  - Playing after you edit the chart during a pause uses the edited
+    chart.
+
+Fixed
+  - Break touches and break touch holds count as breaks while playing.
+  - The first scroll no longer freezes after you edit a chart, or after
+    you open one while the viewer is still starting.
+  - The viewer no longer misses a scroll from time to time, which left it
+    at the old position.
+  - A chart you open while the viewer is still starting shows its notes
+    right away, not only after the next scroll or play.
+  - The mirror and rotate menus keep the right direction of < and >
+    slides that have a mark on the star, like 2b>5, and of the slides
+    after a *.
+
+Removed
+  - Break mines. b has no effect on a mine, so 1bm is now the same as 1m,
+    and counts as a tap instead of a break.
+
 v1.0.2 - Scrolling Preview & Syntax Check
 
 New

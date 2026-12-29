@@ -3,6 +3,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -58,15 +59,19 @@ public static class VerifyEditorUi
         return Bass.BASS_ChannelBytes2Seconds(music,Bass.BASS_ChannelGetPosition(music));
     }
 
+    private static volatile HttpListener Server;
+
     private static void Listen()
     {
-        HttpListener server = new HttpListener();
+        HttpListener server = Server = new HttpListener();
         server.Prefixes.Add("http://localhost:8013/");
         server.Start();
         new Thread(() => {
             while (true)
             {
-                HttpListenerContext context = server.GetContext();
+                HttpListenerContext context;
+                try { context = server.GetContext(); }
+                catch (Exception) when (Server != server) { return; } // stopped by CheckFirstScroll
                 Request request = new Request();
                 using (StreamReader reader = new StreamReader(context.Request.InputStream)) request.Data = JsonDocument.Parse(reader.ReadToEnd()).RootElement;
                 request.Control = request.Data.GetProperty("control").GetInt32();
@@ -114,13 +119,17 @@ public static class VerifyEditorUi
         Bass.BASS_SetConfig(BASSConfig.BASS_CONFIG_GVOL_STREAM,0);
         MethodInfo scroll = Editor.GetType().GetMethod("ScrollWave",BindingFlags.Instance|BindingFlags.NonPublic);
         Action<double> move = delta => scroll.Invoke(Editor,new object[] {delta});
+        // Opening a chart and choosing a difficulty prepares the viewer without a scroll.
+        Request[] requests = Wait(now => now.Any(request => request.Control == 6),"Opening a chart sends its position");
+        Pump(700);
+        CheckFirstScroll(move);
         Clear();
         move(40);
-        Request[] requests = Wait(now => now.Length == 1,"Scrolling sends one position");
+        requests = Wait(now => now.Length == 1,"Scrolling sends one position");
         Check(requests[0].Control == 6 && Math.Abs(Start(requests[0]) - Position()) < .001 && Position() > 0,"Scrolling sends the music position");
         JsonElement chart = JsonDocument.Parse(File.ReadAllText(requests[0].Data.GetProperty("jsonPath").GetString())).RootElement;
         Check(chart.GetProperty("timingList").GetArrayLength() == 13 && chart.GetProperty("diffNum").GetInt32() == 4 && chart.GetProperty("title").GetString() == "Mine Update mixed","Scrolling writes the open chart for the viewer");
-        Check(new[] {"noteSpeed","touchSpeed","audioSpeed","smoothSlideAnime","comboStatusType","backgroundCover","backgroundCoverOutside","videoFillsWindow"}.All(name => requests[0].Data.TryGetProperty(name,out _)),"Scrolling sends the viewer settings");
+        Check(new[] {"noteSpeed","touchSpeed","audioSpeed","smoothSlideAnime","comboStatusType","backgroundCover","backgroundCoverOutside","videoFillsWindow","videoOnlyWhenRecording"}.All(name => requests[0].Data.TryGetProperty(name,out _)),"Scrolling sends the viewer settings");
 
         Delay = 100;
         Clear();
@@ -136,7 +145,7 @@ public static class VerifyEditorUi
         Call("TogglePlay",Enum.ToObject(Editor.GetType().GetNestedType("PlayMethod",BindingFlags.NonPublic),0));
         Delay = 0;
         requests = Wait(now => now.Any(request => request.Control == 0),"Playing after scrolling starts the viewer");
-        Check(Sent(requests.SkipWhile(request => request.Control == 6).ToArray(),1,0),"Playing after scrolling clears the viewer, then starts it");
+        Check(Sent(requests.SkipWhile(request => request.Control == 6).ToArray(),1,0),"Playing after scrolling clears the viewer, then starts it, got: " + string.Join(",",requests.Select(request => request.Control)));
         CheckClock(requests.Last(),"Start");
         Pump(300);
         Clear();
@@ -161,12 +170,53 @@ public static class VerifyEditorUi
         Check(Bass.BASS_ChannelGetInfo(source).freq == 48000,"A 48000Hz chart opens without a warning");
     }
 
+    private static void CheckFirstScroll(Action<double> move)
+    {
+        // Typing prepares the viewer too, once the typing rests.
+        string text = (string)Result("GetRawFumenText");
+        Clear();
+        Call("SetRawFumenText","(120){4}1,2,3,\nE");
+        Pump(200);
+        lock (Requests) Check(Requests.Count == 0,"Typing waits for a pause");
+        Request typed = Wait(now => now.Length == 1,"A pause in typing sends the chart")[0];
+        JsonElement chart = JsonDocument.Parse(File.ReadAllText(typed.Data.GetProperty("jsonPath").GetString())).RootElement;
+        Check(chart.GetProperty("timingList").GetArrayLength() == 3,"The viewer gets the typed chart");
+        Call("SetRawFumenText",text.TrimEnd('\n'));
+        Pump(800);
+        Call("SetSavedState",true);
+
+        // Without a viewer the position is dropped. With one that is still starting it arrives later.
+        // The waiting request fails before the server says that it has stopped, so tell the thread first.
+        HttpListener stopping = Server;
+        Server = null;
+        stopping.Stop();
+        move(10);
+        Pump(500);
+        Check((int)Field("lastEditorState") == 1,"Without a viewer there is nothing to clear: " + Field("lastEditorState"));
+        string program = Path.Combine(Directory,"MajdataView.exe");
+        File.Copy(Path.Combine(Environment.SystemDirectory,"ping.exe"),program,true);
+        using (Process starting = Process.Start(new ProcessStartInfo(program,"-n 30 127.0.0.1") { CreateNoWindow = true }))
+        {
+            Clear();
+            move(10); Pump(400); move(10);
+            Pump(400);
+            Listen();
+            Request late = Wait(now => now.Length > 0,"A starting viewer gets the position later")[0];
+            Check(Math.Abs(Start(late) - Position()) < .001,"A starting viewer gets the newest position");
+            Pump(600);
+            lock (Requests) Check(Requests.Count == 1,"The position arrives once");
+            Check((int)Field("lastEditorState") == 0,"The next start clears the viewer: " + Field("lastEditorState"));
+            starting.Kill();
+            starting.WaitForExit();
+        }
+    }
+
     private static void CheckEditing()
     {
         RichTextBox box = (RichTextBox)Field("FumenContent");
         Menu menu = (Menu)((MenuItem)Field("MenuEdit")).Parent;
         Check(menu.Items.OfType<MenuItem>().All(item => !"GitHub".Equals(item.Header)) && menu.Items.Count == 6,"The GitHub menu is gone and the others stay: " + menu.Items.Count);
-        Check((string)Field("MAJDATA_VERSION_STRING") == "v1.0.2","Update checks compare with this release");
+        Check((string)Field("MAJDATA_VERSION_STRING") == "v1.0.3","Update checks compare with this release");
         MenuItem mine = ((MenuItem)Field("MenuEdit")).Items.OfType<MenuItem>().Single(item => item.InputGestureText == "Ctrl+M");
         Check((string)mine.Header == "Make Mine / Undo Mine","Edit menu names the mine tool: " + mine.Header);
         InputBinding key = box.InputBindings.Cast<InputBinding>().Single(binding => binding.Gesture is KeyGesture && ((KeyGesture)binding.Gesture).Key == Key.M);
@@ -325,12 +375,12 @@ public static class VerifyEditorUi
 
     private static void ReadOldSettings()
     {
-        // The two new names are removed, as in a file written by an earlier version.
-        File.WriteAllLines("EditorSetting.json",File.ReadAllLines("EditorSetting.json").Where(line => !line.Contains("MineKey") && !line.Contains("backgroundCoverOutside") && !line.Contains("videoFillsWindow")));
+        // The added names are removed, as in a file written by an earlier version.
+        File.WriteAllLines("EditorSetting.json",File.ReadAllLines("EditorSetting.json").Where(line => !line.Contains("MineKey") && !line.Contains("backgroundCoverOutside") && !line.Contains("videoFillsWindow") && !line.Contains("videoOnlyWhenRecording")));
         string text = File.ReadAllText("EditorSetting.json");
-        Check(!text.Contains("Outside") && !text.Contains("videoFills") && text.Contains("backgroundCover"),"Old settings file has none of the new fields");
+        Check(!text.Contains("Outside") && !text.Contains("videoFills") && !text.Contains("videoOnly") && text.Contains("backgroundCover"),"Old settings file has none of the new fields");
         Call("ReadEditorSetting");
-        Check(!(bool)Setting("videoFillsWindow") && (float)Setting("backgroundCoverOutside") == 0.6f,"Old settings file gives the new defaults");
+        Check(!(bool)Setting("videoFillsWindow") && !(bool)Setting("videoOnlyWhenRecording") && (float)Setting("backgroundCoverOutside") == 0.6f,"Old settings file gives the new defaults");
         Check((string)Setting("MineKey") == "Ctrl+M","Old settings file gives the default mine key");
     }
 
@@ -345,6 +395,7 @@ public static class VerifyEditorUi
 
     private static TextBox Outside(Window panel) { return (TextBox)panel.FindName("ViewerCoverOutside"); }
     private static CheckBox Fills(Window panel) { return (CheckBox)panel.FindName("VideoFillsWindow"); }
+    private static CheckBox Only(Window panel) { return (CheckBox)panel.FindName("VideoOnlyWhenRecording"); }
 
     private static void Click(Window panel,string button)
     {
@@ -369,15 +420,15 @@ public static class VerifyEditorUi
         Grid grid = (Grid)panel.Content;
         TextBox inside = (TextBox)panel.FindName("ViewerCover"), outside = Outside(panel);
         CheckBox fills = Fills(panel);
-        StackPanel line = (StackPanel)fills.Parent;
+        StackPanel line = (StackPanel)fills.Parent, next = (StackPanel)Only(panel).Parent;
         int row = Grid.GetRow(inside);
-        Check(Grid.GetRow(outside) == row + 1 && Grid.GetRow(line) == row + 2,"New settings follow the inside dim row");
+        Check(Grid.GetRow(outside) == row + 1 && Grid.GetRow(line) == row + 2 && Grid.GetRow(next) == row + 3,"New settings follow the inside dim row");
         int[] rows = grid.Children.Cast<UIElement>().Where(child => Grid.GetColumn(child) == 0).Select(child => Grid.GetRow(child)).OrderBy(value => value).ToArray();
         Check(rows.SequenceEqual(Enumerable.Range(0,grid.RowDefinitions.Count)),"Every settings row holds exactly one entry: " + string.Join(",",rows));
         Check(outside.ActualHeight == inside.ActualHeight && outside.ActualWidth == inside.ActualWidth && outside.Background == inside.Background && outside.Foreground == inside.Foreground,"Outside dim box matches the inside box");
         ComboBox language = (ComboBox)panel.FindName("LanguageComboBox");
-        Func<string> labels = () => string.Join("|",grid.Children.OfType<Label>().Where(label => Grid.GetRow(label) == row || Grid.GetRow(label) == row + 1).OrderBy(label => Grid.GetRow(label)).Concat(line.Children.OfType<Label>()).Select(label => (string)label.Content));
-        string[] expected = { "背景暗度（内侧）|背景暗度（外侧）|视频填满整个窗口","Background Dim (inside)|Background Dim (outside)|Video fills whole window","背景の暗さ（内側）|背景の暗さ（外側）|動画をウィンドウ全体に表示" };
+        Func<string> labels = () => string.Join("|",grid.Children.OfType<Label>().Where(label => Grid.GetRow(label) == row || Grid.GetRow(label) == row + 1).OrderBy(label => Grid.GetRow(label)).Concat(line.Children.OfType<Label>()).Concat(next.Children.OfType<Label>()).Select(label => (string)label.Content));
+        string[] expected = { "背景暗度（内侧）|背景暗度（外侧）|视频填满整个窗口|仅在录制时显示视频","Background Dim (inside)|Background Dim (outside)|Video fills whole window|Show video only when recording","背景の暗さ（内側）|背景の暗さ（外側）|動画をウィンドウ全体に表示|録画時のみ動画を表示" };
         foreach (int index in new[] {0,2,1})
         {
             language.SelectedIndex = index;
@@ -385,7 +436,7 @@ public static class VerifyEditorUi
             Check(labels() == expected[index],"Settings labels follow the language: " + labels());
             RenderWindow("settings-" + index + ".png",panel,2);
         }
-        Check(fills.IsChecked == false && outside.Text == "0.6" && !outside.IsEnabled,"Settings start with the defaults and a disabled outside box");
+        Check(fills.IsChecked == false && Only(panel).IsChecked == false && outside.Text == "0.6" && !outside.IsEnabled,"Settings start with the defaults and a disabled outside box");
         fills.IsChecked = true;
         Check(outside.IsEnabled,"Outside box is enabled while the video fills the window");
         fills.IsChecked = false;
@@ -402,24 +453,25 @@ public static class VerifyEditorUi
         Check(outside.Text == "x","Mouse wheel leaves invalid text alone");
         inside.Text = "0.4";
         outside.Text = "0.25";
+        Only(panel).IsChecked = true;
         RenderWindow("settings.png",panel,2);
         Click(panel,"Save_Button");
         Check(!panel.IsVisible,"Saving closes the settings window");
-        Check(Saved("videoFillsWindow").GetBoolean() && Saved("backgroundCoverOutside").GetSingle() == 0.25f && Saved("backgroundCover").GetSingle() == 0.4f,"Settings file holds the saved values");
+        Check(Saved("videoFillsWindow").GetBoolean() && Saved("videoOnlyWhenRecording").GetBoolean() && Saved("backgroundCoverOutside").GetSingle() == 0.25f && Saved("backgroundCover").GetSingle() == 0.4f,"Settings file holds the saved values");
     }
 
     private static void CheckSavedSettings()
     {
         Call("ReadEditorSetting");
         Window panel = OpenSettings();
-        Check(Fills(panel).IsChecked == true && Outside(panel).IsEnabled && Outside(panel).Text == "0.25" && ((TextBox)panel.FindName("ViewerCover")).Text == "0.4","Reopened settings show the saved values");
+        Check(Fills(panel).IsChecked == true && Only(panel).IsChecked == true && Outside(panel).IsEnabled && Outside(panel).Text == "0.25" && ((TextBox)panel.FindName("ViewerCover")).Text == "0.4","Reopened settings show the saved values");
         int rows = ((Grid)panel.Content).RowDefinitions.Count;
         panel.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
         Check(((Grid)panel.Content).RowDefinitions.Count == rows,"A repeated Loaded event does not add the rows twice");
         Outside(panel).Text = "0.9";
-        Fills(panel).IsChecked = false;
+        Fills(panel).IsChecked = Only(panel).IsChecked = false;
         Click(panel,"Cancel_Button");
-        Check((bool)Setting("videoFillsWindow") && (float)Setting("backgroundCoverOutside") == 0.25f,"Cancel keeps the saved values");
+        Check((bool)Setting("videoFillsWindow") && (bool)Setting("videoOnlyWhenRecording") && (float)Setting("backgroundCoverOutside") == 0.25f,"Cancel keeps the saved values");
 
         // The viewer request is filled by the code the editor uses, without sending it.
         const string fill = "<sendRequestRun>b__0";
@@ -433,7 +485,7 @@ public static class VerifyEditorUi
         closure.GetMethod(fill,members).Invoke(call,null);
         Type json = AppDomain.CurrentDomain.GetAssemblies().Single(assembly => assembly.GetName().Name == "Newtonsoft.Json").GetType("Newtonsoft.Json.JsonConvert");
         JsonElement sent = JsonDocument.Parse((string)json.GetMethod("SerializeObject",new[] {typeof(object)}).Invoke(null,new[] {request})).RootElement;
-        Check(sent.GetProperty("videoFillsWindow").GetBoolean() && sent.GetProperty("backgroundCoverOutside").GetSingle() == 0.25f && sent.GetProperty("backgroundCover").GetSingle() == 0.4f,"Viewer request JSON carries both new values");
+        Check(sent.GetProperty("videoFillsWindow").GetBoolean() && sent.GetProperty("videoOnlyWhenRecording").GetBoolean() && sent.GetProperty("backgroundCoverOutside").GetSingle() == 0.25f && sent.GetProperty("backgroundCover").GetSingle() == 0.4f,"Viewer request JSON carries the new values");
 
         foreach (string invalid in new[] {"","abc","NaN","1e99","0,6"}) SaveOutside(invalid,0.25f);
         SaveOutside("5",1f);
@@ -463,7 +515,7 @@ public static class VerifyEditorUi
             if (Phase == 0)
             {
                 Check(Editor.IsLoaded && Editor.IsVisible,"Editor starts and shows its actual window");
-                Check(Editor.Title == "maidit-k v1.0.2","Editor starts with the maidit-k release title");
+                Check(Editor.Title == "maidit-k v1.0.3","Editor starts with the maidit-k release title");
                 Call("DrawWave");
                 Check(!(bool)Field("isDrawing"),"Empty editor waveform redraw completes");
                 Editor.Width = InitialWidth + 40;
@@ -481,7 +533,7 @@ public static class VerifyEditorUi
                 string path = Path.Combine(Directory,Fixtures[Fixture]);
                 Call("initFromFile",path);
                 Check((string)Field("maidataDir") == path,"Open chart through the editor: " + Fixtures[Fixture]);
-                Check(Editor.Title.StartsWith("maidit-k v1.0.2 - "),"Editor retains the release title with a chart open: " + Fixtures[Fixture]);
+                Check(Editor.Title.StartsWith("maidit-k v1.0.3 - "),"Editor retains the release title with a chart open: " + Fixtures[Fixture]);
                 Check(((short[][])Field("waveRaws"))[0].Length > 1,"Chart audio is decoded: " + Fixtures[Fixture]);
                 Check((double)Field("songLength") > 5,"Chart audio length is valid: " + Fixtures[Fixture]);
                 Check(!(bool)Field("isDrawing"),"Opening chart finishes waveform drawing: " + Fixtures[Fixture]);

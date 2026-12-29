@@ -1,5 +1,7 @@
 param(
     [switch]$Graphics,
+    # The name of one group of graphics checks, to run it alone: touchslides.
+    [string]$Only = '',
     [string]$AppDirectory = (Split-Path -Parent $PSScriptRoot),
     [string]$ToolsDirectory = "$env:LOCALAPPDATA\maidit-k\tools"
 )
@@ -78,8 +80,6 @@ if ($Graphics) {
                 if ($note.noteType -eq 1) { $note.slideStartTime += $copy[0] }
                 # In a play, the original viewer never ends a backward hold that has reached the middle.
                 if ($note.noteType -eq 2 -and $copy[1] -lt 0) { $note.holdTime = 0.4 }
-                # The original viewer counts these as ordinary touches in a play, but as breaks in the total.
-                if ($note.noteType -gt 2) { $note.isBreak = $false }
             }
             # In a play, the original viewer fails on backward touches, and backward slides cover the whole chart.
             $point.noteList = @($point.noteList | Where-Object { $copy[1] -gt 0 -or $_.noteType -lt 3 -and $point.time -lt 44 })
@@ -120,6 +120,7 @@ if ($Graphics) {
     Copy-Item -LiteralPath (Join-Path $probeDirectory 'video\pv.mp4'),(Join-Path $probeDirectory 'image\bg.png') -Destination (Join-Path $probeDirectory 'both') -Force
 }
 $env:MAJDATA_MINE_VERIFY_DIR = $probeDirectory
+$env:MAJDATA_MINE_ONLY = $Only
 $env:MAJDATA_MINE_CAPTURE = if ($Graphics) { '1' } else { '0' }
 $log = Join-Path $probeDirectory $(if ($Graphics) { 'viewer-graphics.log' } else { 'viewer.log' })
 $result = Join-Path $probeDirectory 'result.txt'
@@ -127,7 +128,7 @@ if (Test-Path -LiteralPath $result) { Remove-Item -LiteralPath $result }
 $playerArguments = @('-batchmode','-logFile',('"' + $log + '"'))
 $playerArguments += if ($Graphics) { @('-force-d3d11','-screen-fullscreen','0','-screen-width','1000','-screen-height','1000') } else { @('-nographics') }
 $process = Start-Process -FilePath (Join-Path $probeApp 'MajdataView.exe') -ArgumentList $playerArguments -WorkingDirectory $probeApp -PassThru
-if (!$process.WaitForExit($(if ($Graphics) { 240000 } else { 30000 }))) {
+if (!$process.WaitForExit($(if ($Graphics) { 420000 } else { 30000 }))) {
     $process.Kill()
     throw 'Verification player timed out.'
 }

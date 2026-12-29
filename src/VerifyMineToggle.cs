@@ -56,9 +56,10 @@ internal static class VerifyMineToggle
             foreach (object note in (IEnumerable)timing.GetType().GetMethod("getNotes").Invoke(timing,null))
             {
                 bool slide = Value(note,"noteType").ToString() == "Slide";
+                Check(!((bool)Value(note,"isMine") && (bool)Value(note,"isBreak") || (bool)Value(note,"isSlideMine") && (bool)Value(note,"isSlideBreak")),"a mine is no break");
                 result.Add(new Parsed {
                     Fields = Value(timing,"time") + "|" + Value(timing,"rawTextPositionY") + "|" + Value(timing,"currentBpm") + "|" + Value(timing,"HSpeed") + "|" + string.Join("|",note.GetType().GetFields()
-                        .Where(f => f.Name != "isMine" && f.Name != "isSlideMine").Select(f => f.Name + "=" + f.GetValue(note))),
+                        .Where(f => !new[] {"isMine","isSlideMine","isBreak","isSlideBreak"}.Contains(f.Name)).Select(f => f.Name + "=" + f.GetValue(note))),
                     Head = (bool)Value(note,"isMine"), Path = (bool)Value(note,"isSlideMine"), IsSlide = slide,
                     NeedsHead = !slide || !(bool)Value(note,"isSlideNoHead") });
             }
@@ -96,7 +97,7 @@ internal static class VerifyMineToggle
             {"1","1m"},{"1b","1bm"},{"1x","1xm"},{"1$","1$m"},{"1$$","1$$m"},{"1bx$","1bx$m"},{"1f","1fm"},
             {"1h","1hm"},{"1h[4:1]","1hm[4:1]"},{"1hb[4:1]","1hbm[4:1]"},{"1h[4:1]b","1hm[4:1]b"},{"1h[#1.5]","1hm[#1.5]"},
             {"A1","A1m"},{"B2f","B2fm"},{"C","Cm"},{"C1","C1m"},{"Ch[4:1]","Chm[4:1]"},{"E3hf[4:1]","E3hfm[4:1]"},
-            {"1-5[4:1]","1m-5m[4:1]"},{"1b-5[4:1]","1bm-5m[4:1]"},{"1-5b[4:1]","1m-5bm[4:1]"},{"1-5[4:1]b","1m-5m[4:1]b"},{"1x-5[4:1]","1xm-5m[4:1]"},
+            {"1-5[4:1]","1m-5m[4:1]"},{"1b-5[4:1]","1bm-5m[4:1]"},{"B1-5[4:1]","B1m-5m[4:1]"},{"1-B5[4:1]","1m-B5m[4:1]"},{"C-B5[4:1]*vC[4:1]","Cm-B5m[4:1]*vCm[4:1]"},{"1VB73-C[4:1]","1mVB73-Cm[4:1]"},{"B1m-5m[4:1]","B1-5[4:1]"},{"1-5b[4:1]","1m-5bm[4:1]"},{"1-5[4:1]b","1m-5m[4:1]b"},{"1x-5[4:1]","1xm-5m[4:1]"},
             {"1w5[4:1]","1mw5m[4:1]"},{"1V35[4:1]","1mV35m[4:1]"},{"1pp5[4:1]","1mpp5m[4:1]"},{"1qq5[4:1]","1mqq5m[4:1]"},{"1>5[4:1]","1m>5m[4:1]"},
             {"1-3-5[4:1]","1m-3-5m[4:1]"},{"1-3[4:1]-5[4:1]","1m-3[4:1]-5m[4:1]"},
             {"1-5[4:1]*-4[4:1]","1m-5m[4:1]*-4m[4:1]"},{"1-5[4:1]*-4[4:1]*V35[4:1]","1m-5m[4:1]*-4m[4:1]*V35m[4:1]"},
@@ -141,6 +142,11 @@ internal static class VerifyMineToggle
                 foreach (string head in new[] {"","b","x","$","$$","bx","?","!","b?","!x"})
                     foreach (string path in new[] {"5" + length,"5b" + length,"5" + length + "b","5-7" + length,"5-7b" + length,"5" + length + "-7" + length,"5" + length + "V31b" + length})
                         slides.Add("1" + head + shape + path);
+        foreach (string start in new[] {"B1","C","C2","D4","1"})
+            foreach (string shape in new[] {"-","v","V3","VB3","<"})
+                foreach (string end in new[] {"B5","E8","C","5"})
+                    foreach (string head in new[] {"","b","x","!"})
+                        foreach (string length in lengths) slides.Add(start + head + shape + end + length);
         foreach (string note in notes.Concat(slides)) CheckAll(note,1);
         foreach (string shape in shapes)
             foreach (string other in shapes)

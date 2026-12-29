@@ -18,11 +18,11 @@ public static class MajdataMineToggle
 
     private const string SlideMarks = "-^v<>Vpqszw";
     private const string Number = @"(?:\d+\.?\d*|\.\d+)";
-    private const string Path = @"(?:(?:V[1-8]|pp|qq|[-^v<>pqszw])[1-8][bxf$!?]*(?:\[(?:(?:" + Number + @"#)?\d+:\d+|" + Number + "##?" + Number + @")\][bxf$!?]*)?)+$";
+    private const string Path = @"(?:(?:V" + MajdataSlidePath.Place + "|pp|qq|[-^v<>pqszw])" + MajdataSlidePath.Place + @"[bxf$!?]*(?:\[(?:(?:" + Number + @"#)?\d+:\d+|" + Number + "##?" + Number + @")\][bxf$!?]*)?)+$";
     // Only what the editor's parser accepts. Other text stays as it is.
     private static readonly Regex Note = new Regex(
         @"^(?:[1-8]|[ABDE][1-8]|C[12]?)[bxf$]*(?:h[bxf$]*\[(?:(?:" + Number + @"#)?\d+:\d+|(?:" + Number + ")?##?" + Number + @")\][bxf$]*)?$" +
-        @"|^[1-8][bxf$]*h$|^(?=.*\[)[1-8][bxf$!?]*" + Path, RegexOptions.Compiled);
+        @"|^[1-8][bxf$]*h$|^(?=.*\[)" + MajdataSlidePath.Place + "[bxf$!?]*" + Path, RegexOptions.Compiled);
     private static readonly Regex SameHeadPath = new Regex(@"^(?=.*\[)" + Path, RegexOptions.Compiled);
     private static readonly Regex TwoTaps = new Regex("^[1-8]{2}$", RegexOptions.Compiled);
 

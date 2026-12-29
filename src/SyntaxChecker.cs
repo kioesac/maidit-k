@@ -45,6 +45,7 @@ public static class MajdataSyntaxChecker
         { "BadDuration", new[] { "{0} 的时长 {1} 无效", "bad duration {1} in {0}", "{0} の長さ {1} が正しくありません" } },
         { "NoEnd", new[] { "{0} 中 \"{1}\" 后面缺少按键", "missing button after \"{1}\" in {0}", "{0} の \"{1}\" の後にボタンがありません" } },
         { "BadSlide", new[] { "{0} 中的 {1} 不是可用的星星", "impossible slide {1} in {0}", "{0} の {1} は使えないスライドです" } },
+        { "TouchShape", new[] { "{0} 中的 {1} 不能使用触摸区", "{1} cannot use a touch area in {0}", "{0} の {1} ではタッチエリアを使えません" } },
         { "BadChain", new[] { "{0} 需要在最后写一个时长，或每段各写一个", "one duration at the end or one for each part is needed in {0}", "{0} には最後に1つ、または各部分に1つずつ長さが必要です" } },
         { "WifiChain", new[] { "{0} 中 w 不能与其他形状组合", "w cannot be chained with other shapes in {0}", "{0} の w は他の形とつなげられません" } },
         { "AfterStar", new[] { "{0} 中 \"*\" 后面应是不带起始按键的星星", "\"*\" must be followed by a slide without a start button in {0}", "{0} の \"*\" の後には開始ボタンのないスライドが必要です" } },
@@ -253,6 +254,8 @@ public static class MajdataSyntaxChecker
             Report("EmptyPart", 0, slot.Length, separator.ToString(), warning);
         }
 
+        private static bool Area(char c) { return c >= 'A' && c <= 'E'; }
+
         private bool Button(int at, int from, int to)
         {
             return slot[at] >= '1' && slot[at] <= '8' || Report("BadButton", from, to, slot[at].ToString());
@@ -269,16 +272,16 @@ public static class MajdataSyntaxChecker
                     if (i == 0) Report("NoButton", from, to, ""); else Report("AfterStar", from, to, "");
                     return;
                 }
-                if (i == 0) Note(a, b, -1);
-                else if (Digit(slot[a]) || slot.IndexOfAny(SlideMarks.ToCharArray(), a, b - a) < 0) Report("AfterStar", a - 1, b, "");
-                else Note(a, b, slot[from] == 'C' ? 8 : slot[from] >= 'A' ? slot[Math.Min(from + 1, to - 1)] - '0' : slot[from] - '0');
+                if (i == 0) Note(a, b, null);
+                else if (Digit(slot[a]) || Area(slot[a]) || slot.IndexOfAny(SlideMarks.ToCharArray(), a, b - a) < 0) Report("AfterStar", a - 1, b, "");
+                else Note(a, b, slot[from] == 'C' ? "C" : slot.Substring(from, Area(slot[from]) ? 2 : 1));
             }
         }
 
-        // One note, reported at most once. head is the shared start button of a part after *, otherwise -1.
-        private bool Note(int from, int to, int head)
+        // One note, reported at most once. head is the shared start of a part after *, otherwise null.
+        private bool Note(int from, int to, string head)
         {
-            bool touch = head < 0 && slot[from] >= 'A' && slot[from] <= 'E';
+            bool touch = head == null && Area(slot[from]);
             bool slide = false, hold = false, inside = false, harmless = true;
             for (int i = from; i < to; i++)
             {
@@ -291,28 +294,28 @@ public static class MajdataSyntaxChecker
                 if (slot[i] == ']') inside = false;
             }
             hold &= !slide;
-            int rest = head < 0 ? from + 1 : from;
+            int rest = head == null ? from + 1 : from;
             string ignored = null; // the first text the app skips but still plays the note
             if (touch)
             {
-                if (slide) return Report("Unexpected", from, to, slot[from].ToString());
                 if (slot[from] != 'C')
                 {
                     if (rest == to || slot[rest] < '1' || slot[rest] > '8') return Report("BadTouch", from, to, slot[from].ToString());
                     rest++;
                 }
-                else if (rest < to && Digit(slot[rest]))
+                // Only the number of a plain touch may be odd.
+                else if (rest < to && Digit(slot[rest]) && (!slide || slot[rest] == '1' || slot[rest] == '2'))
                 {
                     if (slot[rest] != '1' && slot[rest] != '2') ignored = slot[rest].ToString();
                     rest++;
                 }
             }
-            else if (head < 0)
+            else if (head == null)
             {
                 if (!Digit(slot[from])) return Report("NoButton", from, to, "");
                 if (!Button(from, from, to)) return false;
-                head = slot[from] - '0';
             }
+            if (head == null) head = slot[from] == 'C' ? "C" : slot.Substring(from, touch ? 2 : 1);
 
             int open = -1;
             for (int i = rest; i < to; i++)
@@ -360,7 +363,7 @@ public static class MajdataSyntaxChecker
             return ignored == null || Report(ignored == "]" ? "ExtraBracket" : "Ignored", from, to, ignored, true);
         }
 
-        private bool Slide(int from, int rest, int to, int position)
+        private bool Slide(int from, int rest, int to, string place)
         {
             // The app removes these anywhere in the note, and ? only when there is no !
             string modifiers = slot.IndexOf('!', from, to - from) >= 0 ? "mbx$!" : "mbx$?";
@@ -383,16 +386,34 @@ public static class MajdataSyntaxChecker
                 int shapeStart = at++;
                 if ((mark == 'p' || mark == 'q') && at < path.Length && path[at] == mark) at++;
                 string shape = path.Substring(shapeStart, at - shapeStart);
-                int via = 0, end = 0;
+                string via = "", end = "";
                 for (int i = mark == 'V' ? 0 : 1; i < 2; i++)
                 {
-                    if (at >= path.Length || !Digit(path[at])) return Report("NoEnd", from, to, path.Substring(shapeStart, at - shapeStart));
+                    if (at >= path.Length || !Digit(path[at]) && !Area(path[at])) return Report("NoEnd", from, to, path.Substring(shapeStart, at - shapeStart));
                     via = end;
-                    end = path[at++] - '0';
-                    if (end < 1 || end > 8) return Report("BadButton", from, to, end.ToString());
+                    char area = path[at];
+                    end = path[at++].ToString();
+                    if (area == 'C')
+                    {
+                        // C1 and C2 are the same place. In 1VC1 the 1 is the end.
+                        bool numbered = at < path.Length && (path[at] == '1' || path[at] == '2');
+                        if (numbered && (i == 1 || at + 1 < path.Length && (Digit(path[at + 1]) || Area(path[at + 1])))) at++;
+                        continue;
+                    }
+                    if (Area(area))
+                    {
+                        if (at >= path.Length || path[at] < '1' || path[at] > '8') return Report("BadTouch", from, to, end);
+                        end += path[at++];
+                    }
+                    else if (area == '0' || area == '9') return Report("BadButton", from, to, end);
                 }
-                if (position >= 1 && position <= 8 && !Possible(shape, (via - position + 8) % 8, (end - position + 8) % 8))
-                    return Report("BadSlide", from, to, position + path.Substring(shapeStart, at - shapeStart));
+                if (Area(place[0]) || Area(end[0]) || via != "" && Area(via[0]))
+                {
+                    if (MajdataSlidePath.TouchShapes.IndexOf(shape, StringComparison.Ordinal) < 0) return Report("TouchShape", from, to, shape);
+                    if (!MajdataSlidePath.CanDraw(place, shape, via, end)) return Report("BadSlide", from, to, place + path.Substring(shapeStart, at - shapeStart));
+                }
+                else if (place[0] >= '1' && place[0] <= '8' && !Possible(shape, via == "" ? 0 : (via[0] - place[0] + 8) % 8, (end[0] - place[0] + 8) % 8))
+                    return Report("BadSlide", from, to, place + path.Substring(shapeStart, at - shapeStart));
                 lastTimed = at < path.Length && path[at] == '[';
                 if (lastTimed)
                 {
@@ -404,7 +425,7 @@ public static class MajdataSyntaxChecker
                 }
                 if (mark == 'w') wifis++;
                 parts++;
-                position = end;
+                place = end;
             }
             if (durations == 0) return Report("NoDuration", from, to, "");
             if (durations != parts && (durations != 1 || !lastTimed)) return Report("BadChain", from, to, "");

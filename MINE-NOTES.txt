@@ -1,4 +1,4 @@
-maidit-k v1.0.2 - MINE NOTES
+maidit-k v1.0.3 - MINE NOTES
 
 Start maidit-k.exe in this folder and use the normal chart editor.
 Add a lowercase m to a note to make it a mine.
@@ -14,7 +14,6 @@ duration format. A separate m on the head marks the star head as a mine.
 
 Examples:
   1m                 Mine tap at button 1
-  1bm                Break mine tap
   1$m                Mine star
   1mh[4:1]           Mine hold
   A1m                Mine touch at A1
@@ -26,7 +25,10 @@ Examples:
   1m-5[4:1]m         Mine head and mine path
   1m-3-5[2:1]m       Mine slide chain
   1mw5[4:1]m         Mine wifi slide
+  B1m-5[4:1]m        Mine touch slide [EXPERIMENT]
   1m/5               Mine and normal tap together
+
+A mine is never a break. b has no effect on it, so 1bm is the same as 1m.
 
 The editor shows mines in purple (#B46BFF) on the preview bar and sends
 mine flags to the viewer. The viewer uses purple mine sprites with normal
@@ -43,12 +45,13 @@ Reference:
   https://github.com/Susuy0725/web-mai-chart-x
   Commit: 3abe02584637f6b40dc1df8b190df89265d65648
 
-The mine PNG assets come from that project's Default and Shared skins.
+The first mine PNGs came from that project's Default and Shared skins.
 They are supplied under its GPL-3.0 license; see LICENSE.
 
-Modified files: the mine PNGs in Skin were recolored from gray to purple
-(#B46BFF) for maidit-k v1.0.1 on 2026-12-27. Their shapes, sizes, and
-transparency are the same as the Web Mai Chart X originals. Two files
-were not recolored: hold_mine_on.png and hold_break_mine_on.png.
+Modified files: maidit-k v1.0.3 (2026-12-29) has new mine PNGs in Skin.
+They are Majdata's break note pictures and the break touch pictures of
+maidit-k in other colors. Mine.png (the guide) and Hold_Mine_End.png are
+the Web Mai Chart X originals, recolored to purple. hold_mine_on.png is
+an unchanged original.
 
 Source and rebuild instructions are in src/README.md.

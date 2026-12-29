@@ -37,6 +37,7 @@ public static class VerifyViewer
     private static RenderTexture Window;
     private static string Result;
     private static float ArtBrightness;
+    private static readonly string Only = Environment.GetEnvironmentVariable("MAJDATA_MINE_ONLY") ?? "";
     private static readonly string Directory = Environment.GetEnvironmentVariable("MAJDATA_MINE_VERIFY_DIR");
 
     private static void Check(bool condition,string description)
@@ -283,6 +284,12 @@ public static class VerifyViewer
 
     private static IEnumerable<IEnumerator> BackgroundSteps()
     {
+        if (Only == "touchslides")
+        {
+            yield return Stopped();
+            foreach (IEnumerator step in TouchSlideSteps()) yield return step;
+            yield break;
+        }
         const float video = 16f / 9, image = 0.75f;
         // Start from a clean scene, without leftovers of the note checks.
         yield return Stopped();
@@ -342,6 +349,7 @@ public static class VerifyViewer
         yield return Stopped();
         yield return CheckVideoStart(false);
         foreach (IEnumerator step in ScrubSteps()) yield return step;
+        foreach (IEnumerator step in TouchSlideSteps()) yield return step;
     }
 
     // The cover has to fade to black before the video shows, also when the intro runs late: load hitches delay it,
@@ -471,13 +479,73 @@ public static class VerifyViewer
         return new[] {counter.tapCount,counter.holdCount,counter.slideCount,counter.touchCount,counter.breakCount,counter.tapSum,counter.holdSum,counter.slideSum,counter.touchSum,counter.breakSum};
     }
 
-    private static IEnumerator Scrub(float time, string song = "scrub", string settings = ",\"backgroundCover\":0.4")
+    private static IEnumerator Scrub(float time, string song = null, string settings = ",\"backgroundCover\":0.4")
     {
-        string body = "{\"control\":6,\"jsonPath\":\"" + Path.Combine(Directory,song,"chart.json").Replace('\\','/') + "\",\"startTime\":" + time.ToString("R",System.Globalization.CultureInfo.InvariantCulture) + ",\"audioSpeed\":1,\"noteSpeed\":7,\"touchSpeed\":7,\"comboStatusType\":1,\"smoothSlideAnime\":" + (Smooth ? "true" : "false") + settings + "}";
+        string body = "{\"control\":6,\"jsonPath\":\"" + Path.Combine(Directory,song ?? Song,"chart.json").Replace('\\','/') + "\",\"startTime\":" + time.ToString("R",System.Globalization.CultureInfo.InvariantCulture) + ",\"audioSpeed\":1,\"noteSpeed\":7,\"touchSpeed\":7,\"comboStatusType\":1,\"smoothSlideAnime\":" + (Smooth ? "true" : "false") + settings + "}";
         Task<string> reply = Task.Run(() => new WebClient().UploadString("http://localhost:8013/",body));
         while (!reply.IsCompleted) yield return null;
-        // This runs before the picture of this frame is made, so look at the next one.
-        yield return null;
+        // The picture glides there. This runs before the picture of this frame is made, so look at the next one.
+        int limit = Frame + 600;
+        do yield return null; while (Now() != time && Frame < limit);
+        Check(Now() == time,"Scrubbing arrives at " + time + ", now at " + Now() + (reply.IsFaulted ? ", request failed: " + reply.Exception.InnerException : ""));
+    }
+
+    private static void Post(float time, string control = "6", string settings = "")
+    {
+        string body = "{\"control\":" + control + ",\"jsonPath\":\"" + Path.Combine(Directory,"scrub","chart.json").Replace('\\','/') + "\",\"startAt\":" + DateTime.Now.Ticks + ",\"startTime\":" + time.ToString("R",System.Globalization.CultureInfo.InvariantCulture) + ",\"audioSpeed\":1,\"noteSpeed\":7,\"touchSpeed\":7,\"comboStatusType\":1,\"smoothSlideAnime\":true" + settings + "}";
+        Task.Run(() => new WebClient().UploadString("http://localhost:8013/",body));
+    }
+
+    // Collects the time of every picture until it stands still at the end.
+    private static IEnumerator Watch(float end, List<float> times)
+    {
+        int limit = Frame + 600;
+        for (int rest = 0; rest < 10 && Frame < limit;)
+        {
+            if (times.Count == 0 || Now() != times[times.Count - 1]) times.Add(Now());
+            rest = Now() == end ? rest + 1 : 0;
+            yield return null;
+        }
+    }
+
+    private static IEnumerator CheckGlide()
+    {
+        for (IEnumerator scrub = Scrub(12.9f); scrub.MoveNext();) yield return null;
+        foreach (float end in new[] {13.9f,12.9f})
+        {
+            List<float> times = new List<float>();
+            float begin = Time.realtimeSinceStartup;
+            Post(end);
+            for (IEnumerator watch = Watch(end,times); watch.MoveNext();) yield return null;
+            Check(times.Count > 4 && times[times.Count - 1] == end,"The picture glides to " + end + " in " + times.Count + " steps and arrives exactly");
+            float[] steps = times.Zip(times.Skip(1),(a,b) => (b - a) * Mathf.Sign(end - 13.4f)).ToArray();
+            Check(steps.All(step => step > 0) && steps.Max() < 0.7f,"The picture never jumps or turns back on its way, longest step " + steps.Max());
+            Check(Time.realtimeSinceStartup - begin < 0.5f,"The picture arrives soon, after " + (Time.realtimeSinceStartup - begin) + " s with waiting");
+        }
+        // Far away is a jump.
+        List<float> jump = new List<float>();
+        Post(20);
+        for (IEnumerator watch = Watch(20,jump); watch.MoveNext();) yield return null;
+        Check(jump.Count == 2,"A long way is one jump, not " + jump.Count + " pictures");
+        // A new position during a glide.
+        List<float> turn = new List<float>();
+        Post(21);
+        for (int limit = Frame + 60; Now() == 20 && Frame < limit;) yield return null;
+        Post(19.5f);
+        for (IEnumerator watch = Watch(19.5f,turn); watch.MoveNext();) yield return null;
+        Check(turn[turn.Count - 1] == 19.5f && turn.All(time => time >= 19.5f && time <= 21),"A new position turns a glide around");
+        // A play during a glide.
+        Post(20.5f);
+        for (int limit = Frame + 60; Now() == 19.5f && Frame < limit;) yield return null;
+        for (IEnumerator play = Send("0",",\"jsonPath\":\"" + Path.Combine(Directory,"scrub","chart.json").Replace('\\','/') + "\",\"startTime\":12.9"); play.MoveNext();) yield return null;
+        AudioTimeProvider clock = GameObject.Find("AudioTimeProvider").GetComponent<AudioTimeProvider>();
+        Check(clock.isStart && Now() > 12.8f && Now() < 13.9f && Notes().All(note => note.enabled),"A play ends a glide and starts at its own time, now " + Now());
+        // Stop during a glide.
+        for (IEnumerator scrub = Scrub(15); scrub.MoveNext();) yield return null;
+        Post(16);
+        for (int limit = Frame + 60; Now() == 15 && Frame < limit;) yield return null;
+        for (IEnumerator stop = Stopped(); stop.MoveNext();) yield return null;
+        Check(Notes().Length == 0,"Stop ends a glide");
     }
 
     private static string Message() { return GameObject.Find("ErrText").GetComponent<Text>().text; }
@@ -489,7 +557,8 @@ public static class VerifyViewer
         return Resources.FindObjectsOfTypeAll<GameObject>().Length + Resources.FindObjectsOfTypeAll<Sprite>().Length + Resources.FindObjectsOfTypeAll<Texture2D>().Length + Resources.FindObjectsOfTypeAll<Material>().Length;
     }
 
-    private static readonly float[] Stops = {0.4f,1.6f,1.95f,2.15f,2.4f,3.3f,3.75f,4.75f,5.6f,6.6f,7.45f,8.15f,8.8f,11.7f,12.02f,12.12f,12.35f,12.7f,13.75f,14.9f,15.6f,15.96f,17.3f,18.1f,18.9f,20.3f,21.95f,22.5f,24.6f,25.7f,28.7f,30.8f,31.9f,32.5f,33.8f,36.8f,38.6f,41.2f,41.95f,42.2f,42.45f,42.6f,43.7f,46.7f,48.6f,53,54.02f,63};
+    private static string Song = "scrub";
+    private static float[] Stops = {0.4f,1.6f,1.95f,2.15f,2.4f,3.3f,3.75f,4.75f,5.6f,6.6f,7.45f,8.15f,8.8f,11.7f,12.02f,12.12f,12.35f,12.7f,13.75f,14.9f,15.6f,15.96f,17.3f,18.1f,18.9f,20.3f,21.95f,22.5f,24.6f,25.7f,28.7f,30.8f,31.9f,32.5f,33.8f,36.8f,38.6f,41.2f,41.95f,42.2f,42.45f,42.6f,43.7f,46.7f,48.6f,53,54.02f,63};
 
     private static IEnumerable<IEnumerator> ScrubSteps()
     {
@@ -507,8 +576,10 @@ public static class VerifyViewer
             yield return CompareBack(scrubbed,times);
         }
         yield return CheckScroll();
+        yield return CheckGlide();
         yield return CheckScrubStates();
         yield return CheckScrubVideo();
+        yield return CheckVideoSetting();
     }
 
     // The real thing to compare with: a play in the fixed steps of a recording, paused at every stop.
@@ -524,7 +595,7 @@ public static class VerifyViewer
         GameObject.Find("BackgroundCover").GetComponent<SpriteRenderer>().color = new Color(0,0,0,0.4f);
         // Hit effects are not part of the comparison.
         GameObject.Find("NoteEffects").transform.position += new Vector3(1000,0);
-        Loader.LoadJson(File.ReadAllText(Path.Combine(Directory,"scrub","chart.json")),0);
+        Loader.LoadJson(File.ReadAllText(Path.Combine(Directory,Song,"chart.json")),0);
         Application.targetFrameRate = -1;
         clock.SetStartTime(0,0,1,true);
         start.SetValue(clock,Time.time + 1);
@@ -541,7 +612,7 @@ public static class VerifyViewer
             times.Add(clock.AudioTime);
             played.Add(Shapes());
             counts.Add(Counts());
-            pictures.Add(Render(720,720,"scrub-" + stop + "-played"));
+            pictures.Add(Render(720,720,Song + "-" + stop + "-played"));
             start.SetValue(clock,(float)start.GetValue(clock) + Time.time - paused);
             clock.isStart = true;
         }
@@ -563,7 +634,7 @@ public static class VerifyViewer
             Compare(played[i],Shapes(),name);
             scrubbed.Add(Shapes());
             Check(Counts().SequenceEqual(counts[i]),name + " counts " + string.Join(" ",Counts()) + ", a play " + string.Join(" ",counts[i]));
-            Color32[] picture = Render(720,720,"scrub-" + Stops[i] + "-scrubbed");
+            Color32[] picture = Render(720,720,Song + "-" + Stops[i] + "-scrubbed");
             int different = 0;
             for (int p = 0; p < picture.Length; p++) if (Mathf.Abs(picture[p].r - pictures[i][p].r) + Mathf.Abs(picture[p].g - pictures[i][p].g) + Mathf.Abs(picture[p].b - pictures[i][p].b) > 60) different++;
             Worst = Mathf.Max(Worst,different);
@@ -610,6 +681,36 @@ public static class VerifyViewer
         Check(fewest > 0,"No frame of the scroll is empty, the emptiest has " + fewest + " sprites");
         Check(Objects() <= objects,"200 steps leave no objects behind: " + objects + " before, " + Objects() + " after");
         Debug.Log("Scroll: fewest sprites " + fewest + ", objects " + objects + " to " + Objects());
+    }
+
+    // A request can arrive at any moment of a frame. Here they arrive while the handler looks for one again and again.
+    private static IEnumerator CheckScrubArrival()
+    {
+        for (IEnumerator scrub = Scrub(12.9f); scrub.MoveNext();) yield return null;
+        HttpHandler handler = UnityEngine.Object.FindObjectOfType<HttpHandler>();
+        FieldInfo waiting = typeof(HttpHandler).GetField("request",BindingFlags.NonPublic|BindingFlags.Instance);
+        Action update = (Action)Delegate.CreateDelegate(typeof(Action),handler,typeof(HttpHandler).GetMethod("Update",BindingFlags.NonPublic|BindingFlags.Instance));
+        int lost = 0;
+        for (int i = 0; i < 300; i++)
+        {
+            // Too far apart to glide.
+            float time = i % 2 == 0 ? 20 : 12.9f;
+            string body = "{\"control\":6,\"jsonPath\":\"" + Path.Combine(Directory,Song,"chart.json").Replace('\\','/') + "\",\"startTime\":" + time.ToString("R",System.Globalization.CultureInfo.InvariantCulture) + ",\"noteSpeed\":7,\"touchSpeed\":7,\"comboStatusType\":1}";
+            Task arrival = Task.Run(() => { System.Threading.Thread.SpinWait(2000); waiting.SetValue(handler,body); });
+            while (!arrival.IsCompleted || (string)waiting.GetValue(handler) != "") for (int k = 0; k < 100; k++) update();
+            if (Now() != time) lost++;
+            if (i % 10 == 9) yield return null;
+        }
+        Check(lost == 0,"No scroll request gets lost, " + lost + " of 300 did");
+        // While the viewer starts, its scene is not there yet.
+        GameObject clock = GameObject.Find("AudioTimeProvider");
+        clock.SetActive(false);
+        waiting.SetValue(handler,"{\"control\":6,\"jsonPath\":\"" + Path.Combine(Directory,Song,"chart.json").Replace('\\','/') + "\",\"startTime\":20,\"noteSpeed\":7,\"touchSpeed\":7,\"comboStatusType\":1}");
+        try { update(); } catch (NullReferenceException) { }
+        clock.SetActive(true);
+        Check((string)waiting.GetValue(handler) != "","A scroll request waits for the scene");
+        update();
+        Check((string)waiting.GetValue(handler) == "" && Now() == 20,"A scroll request is drawn when the scene is there, at " + Now());
     }
 
     private static IEnumerator CheckScrubStates()
@@ -725,6 +826,146 @@ public static class VerifyViewer
         Check(GameObject.Find("Background").GetComponent<VideoPlayer>().frame == 600,"Scrubbing after a pause moves the video");
     }
 
+    // The setting hides the video in a normal play and while scrolling, but not in record mode.
+    // Slides from, over and to touch areas, one group every second. VerifyEditor writes this chart.
+    private static IEnumerable<IEnumerator> TouchSlideSteps()
+    {
+        Song = "touchslides";
+        Stops = new[] {1.4f,1.9f,2.03f,2.7f,2.97f,3.03f,3.8f,4.03f,4.75f,5.02f,5.8f,6.02f,6.8f,7.02f,7.75f,8.9f,9.02f,9.85f,10.6f,11.02f,11.7f,12.02f,12.9f,13.8f,14.02f,14.98f,15.7f,16.03f,16.9f,17.03f,17.8f,18.02f,18.3f,18.9f,19.02f,19.4f,19.52f,19.9f,20.7f,20.95f,21.02f,21.8f,22.3f,23.2f,23.7f,23.95f,24.4f,24.6f};
+        foreach (bool smooth in new[] {false,true})
+        {
+            Smooth = smooth;
+            yield return Stopped();
+            List<List<Shape>> played = new List<List<Shape>>(), scrubbed = new List<List<Shape>>();
+            List<int[]> counts = new List<int[]>();
+            List<Color32[]> pictures = new List<Color32[]>();
+            List<float> times = new List<float>();
+            yield return PlayAndPause(played,counts,pictures,times);
+            yield return Stopped();
+            yield return CompareAll(played,counts,pictures,times,scrubbed);
+            yield return CompareBack(scrubbed,times);
+        }
+        yield return CheckTouchSlides();
+        yield return CheckScrubArrival();
+        yield return Stopped();
+    }
+
+    private static Vector3 Touch(float angle, float distance) { return Quaternion.Euler(0,0,angle) * Vector3.right * distance; }
+
+    private static string Parts(GameObject[] fans)
+    {
+        return string.Join(" ",fans.Take(6).Select(fan => fan.GetComponent<SpriteRenderer>().sprite.name).ToArray());
+    }
+
+    private static IEnumerator CheckTouchSlides()
+    {
+        // The start: five equal parts around the middle of B1, still open.
+        for (IEnumerator scrub = Scrub(1.6f); scrub.MoveNext();) yield return null;
+        TouchDrop start = Notes().OfType<TouchDrop>().Single();
+        Transform[] fans = start.fans.Where((fan,i) => i < 4 || i == 7).Select(fan => fan.transform).ToArray();
+        Check((start.transform.position - Touch(67.5f,2.3f)).magnitude < 0.01f && start.startPosition == 1 && start.areaPosition == 'B',"A touch slide starts on its area, " + start.transform.position);
+        Check(fans.Length == 5 && fans.All(fan => fan.localPosition.magnitude > 0.35f && Mathf.Abs(fan.localPosition.magnitude - fans[0].localPosition.magnitude) < 0.001f) && fans.Select((fan,i) => Vector3.Angle(fan.localPosition,fans[(i + 1) % 5].localPosition)).All(angle => Mathf.Abs(angle - 72) < 0.1f),"The start has five equal parts");
+        Check(fans.All(fan => fan.GetComponent<SpriteRenderer>().sprite.texture == GameObject.Find("Outline").GetComponent<CustomSkin>().Touch.texture),"The start uses the touch picture of the skin");
+        float open = fans[0].localPosition.magnitude;
+        for (IEnumerator scrub = Scrub(1.99f); scrub.MoveNext();) yield return null;
+        Check(Notes().OfType<TouchDrop>().First(t => t.time == 2).fans[0].transform.localPosition.magnitude < open - 0.1f,"The start closes like a touch");
+        // The arrows: the first of B1-5 is just behind B1 on the way to button 5, the result text is at the end.
+        SlideDrop slide = Notes().OfType<SlideDrop>().First(s => s.timeStar == 2);
+        Vector3 from = Touch(67.5f,2.3f), to = Touch(-112.5f,4.8f), first = slide.transform.GetChild(0).position, last = slide.transform.GetChild(slide.transform.childCount - 1).position;
+        Check((first - from).magnitude < 0.55f && (last - to).magnitude < 0.55f && Vector3.Angle(last - first,to - from) < 0.1f,"The arrows go from B1 to 5, " + first + " to " + last);
+        Vector3 text = Private<GameObject>(slide,"slideOK").transform.position;
+        Check((text - to).magnitude > 1.8f && (text - to).magnitude < 2.8f,"The result text is at the end, " + text);
+        for (IEnumerator scrub = Scrub(2.501f); scrub.MoveNext();) yield return null;
+        slide = Notes().OfType<SlideDrop>().First(s => s.timeStar == 2);
+        Check((slide.star_slide.transform.position - from).magnitude < 0.06f,"The star begins at B1, " + slide.star_slide.transform.position);
+        // Arrows of one sensor go together.
+        Smooth = false;
+        List<int> gone = new List<int>();
+        for (int i = 0; i <= 24; i++)
+        {
+            for (IEnumerator scrub = Scrub(2.5f + i * 0.02f); scrub.MoveNext();) yield return null;
+            gone.Add(Private<List<GameObject>>(Notes().OfType<SlideDrop>().First(s => s.timeStar == 2),"slideBars").Count(bar => !bar.activeSelf));
+        }
+        Check(gone.Distinct().Count() == 4 && gone.SequenceEqual(gone.OrderBy(n => n)),"The arrows of B1, C, B5 and A5 disappear in steps: " + string.Join(" ",gone.Distinct().Select(n => n.ToString()).ToArray()));
+        // Connectors between notes that come together: only between buttons.
+        foreach (var sample in new[] { new { Time = 7f, Lines = 0 }, new { Time = 14f, Lines = 1 }, new { Time = 15f, Lines = 0 } })
+        {
+            for (IEnumerator scrub = Scrub(sample.Time - 0.02f); scrub.MoveNext();) yield return null;
+            int lines = GameObject.Find("Notes").GetComponentsInChildren<EachLineDrop>().Count(l => l.time == sample.Time);
+            Check(lines == sample.Lines,"Notes at " + sample.Time + " have " + lines + " connectors");
+        }
+        // Break touches use their own pictures, also together with other notes and as the start of a slide.
+        foreach (float time in new[] {3.97f,16.97f,17.97f,18.97f})
+        {
+            for (IEnumerator scrub = Scrub(time); scrub.MoveNext();) yield return null;
+            NoteDrop[] touches = Notes().Where(n => n.time == Mathf.Round(time) && (n is TouchDrop || n is TouchHoldDrop)).ToArray();
+            Check(touches.Length == (time > 18.5f ? 3 : 1),"Break touches at " + time + ": " + touches.Length);
+            foreach (NoteDrop note in touches)
+            {
+                TouchDrop touch = note as TouchDrop;
+                string names = Parts(touch != null ? touch.fans : ((TouchHoldDrop)note).fans);
+                Check(names == (touch != null ? "touch_break touch_break touch_break touch_break touch_break_point touch_break_border_2" : "touchhold_break touchhold_break touchhold_break touchhold_break touch_break_point touchhold_break_border"),"A break touch at " + time + " uses " + names);
+            }
+        }
+        // Mines have their own pictures, and b has no effect on them.
+        const string touchMine = "touch_mine touch_mine touch_mine touch_mine touch_point_mine touch_mine_border_2", holdMine = "touchhold_mine_0 touchhold_mine_1 touchhold_mine_2 touchhold_mine_3 touch_point_mine touchhold_mine_border";
+        foreach (var sample in new[] { new { Time = 20f, Touches = 1, Holds = 0, Wifis = 0 }, new { Time = 21f, Touches = 2, Holds = 0, Wifis = 0 }, new { Time = 22f, Touches = 0, Holds = 2, Wifis = 0 }, new { Time = 23f, Touches = 0, Holds = 0, Wifis = 2 } })
+        {
+            for (IEnumerator scrub = Scrub(sample.Time - 0.03f); scrub.MoveNext();) yield return null;
+            string[] touches = Notes().OfType<TouchDrop>().Where(n => n.time == sample.Time).Select(n => Parts(n.fans)).ToArray();
+            string[] holds = Notes().OfType<TouchHoldDrop>().Where(n => n.time == sample.Time).Select(n => Parts(n.fans)).ToArray();
+            string[] wifis = Notes().OfType<WifiDrop>().Where(n => n.timeStart == sample.Time).Select(n => n.normalSlide[0].name + " " + n.normalSlide[10].name).ToArray();
+            Check(touches.Length == sample.Touches && touches.All(n => n == touchMine),"Mine touches at " + sample.Time + " use " + string.Join(", ",touches));
+            Check(holds.Length == sample.Holds && holds.All(n => n == holdMine),"Mine touch holds at " + sample.Time + " use " + string.Join(", ",holds));
+            Check(wifis.Length == sample.Wifis && wifis.All(n => n == "wifi_mine_0 wifi_mine_10"),"Mine wifi slides at " + sample.Time + " use " + string.Join(", ",wifis));
+        }
+        // B1 and button 1 are not the same start.
+        for (IEnumerator scrub = Scrub(6.99f); scrub.MoveNext();) yield return null;
+        StarDrop star = Notes().OfType<StarDrop>().Single(s => s.time == 7 && !s.isNoHead);
+        Check(!star.isDouble && star.isEach,"1-4 next to B1-5 is no double star");
+        Check(Notes().OfType<TouchDrop>().Single(t => t.time == 7).isEach,"B1-5 next to 1-4 is yellow");
+        for (IEnumerator scrub = Scrub(500); scrub.MoveNext();) yield return null;
+        Check(string.Join(" ",Counts().Skip(5).Select(n => n.ToString()).ToArray()) == "12 4 20 16 7","The notes are counted, touch slides start with a touch: " + string.Join(" ",Counts().Skip(5).Select(n => n.ToString()).ToArray()));
+        // A play from the middle counts what came before. As for button slides, the original viewer counts a running slide as done.
+        for (IEnumerator stop = Stopped(); stop.MoveNext();) yield return null;
+        for (IEnumerator play = Play("0",Song,",\"startTime\":9.2"); play.MoveNext();) yield return null;
+        for (IEnumerator pause = Send("3"); pause.MoveNext();) yield return null;
+        int[] counts = Counts();
+        for (IEnumerator scrub = Scrub(Now()); scrub.MoveNext();) yield return null;
+        Check(new[] {0,1,3,4}.All(i => Counts()[i] == counts[i]) && Counts().Skip(5).SequenceEqual(counts.Skip(5)),"A play from the middle counts like a play from the start: " + string.Join(" ",counts.Select(n => n.ToString()).ToArray()) + ", " + string.Join(" ",Counts().Select(n => n.ToString()).ToArray()));
+    }
+
+    private static IEnumerator CheckVideoSetting()
+    {
+        const string dims = ",\"comboStatusType\":0,\"backgroundCover\":0.2,\"backgroundCoverOutside\":0.6,\"videoFillsWindow\":true,\"videoOnlyWhenRecording\":true";
+        string shown = dims.Replace("Recording\":true","Recording\":false");
+        for (IEnumerator stop = Stopped(); stop.MoveNext();) yield return null;
+        for (IEnumerator play = Send("0",",\"jsonPath\":\"" + Path.Combine(Directory,"both","chart.json").Replace('\\','/') + "\"" + dims); play.MoveNext();) yield return null;
+        for (int i = 0; i < 90; i++) yield return null;
+        VideoPlayer video = GameObject.Find("Background").GetComponent<VideoPlayer>();
+        Check(!video.isPlaying && !video.isPrepared,"A normal play does not open the video");
+        for (IEnumerator window = CheckWindow("hidden-play",1280,720,0.75f,true,0.2f,0.6f); window.MoveNext();) yield return null;
+        for (IEnumerator pause = Send("3"); pause.MoveNext();) yield return null;
+        for (IEnumerator resume = Send("4"); resume.MoveNext();) yield return null;
+        for (IEnumerator window = CheckWindow("hidden-resumed",1280,720,0.75f,true,0.2f,0.6f); window.MoveNext();) yield return null;
+        // Changing the setting while scrolling the same song.
+        foreach (string settings in new[] {dims,shown,dims})
+        {
+            for (IEnumerator scrub = Scrub(10,"both",settings); scrub.MoveNext();) yield return null;
+            for (float limit = Time.realtimeSinceStartup + 1; Time.realtimeSinceStartup < limit;) yield return null;
+            for (IEnumerator window = CheckWindow("hidden-scrub",1280,720,settings == dims ? 0.75f : 16f / 9,true,0.2f,0.6f); window.MoveNext();) yield return null;
+        }
+        for (IEnumerator stop = Stopped(); stop.MoveNext();) yield return null;
+        for (IEnumerator play = Play("2","both",dims + ",\"startAt\":" + DateTime.Now.AddSeconds(5).Ticks); play.MoveNext();) yield return null;
+        while (GameObject.Find("Background").GetComponent<VideoPlayer>().frame < 5) yield return null;
+        for (int i = 0; i < 30; i++) yield return null;
+        for (IEnumerator window = CheckWindow("recording-video",1280,720,16f / 9,true,0.2f,0.6f); window.MoveNext();) yield return null;
+        // Scrolling again after the scene was loaded again uses the kept cover.
+        for (IEnumerator stop = Stopped(); stop.MoveNext();) yield return null;
+        for (IEnumerator scrub = Scrub(10,"both",dims); scrub.MoveNext();) yield return null;
+        for (IEnumerator window = CheckWindow("kept-cover",1280,720,0.75f,true,0.2f,0.6f); window.MoveNext();) yield return null;
+    }
+
     private static IEnumerator CheckBackground()
     {
         foreach (IEnumerator step in BackgroundSteps())
@@ -737,7 +978,12 @@ public static class VerifyViewer
         try
         {
             Frame++;
-            if (Phase == 0 && Frame > 20)
+            if (Phase == 0 && Frame > 20 && Only != "")
+            {
+                Background = CheckBackground();
+                Phase = 50;
+            }
+            else if (Phase == 0 && Frame > 20)
             {
                 Clock = GameObject.Find("AudioTimeProvider").GetComponent<AudioTimeProvider>();
                 Loader = GameObject.Find("DataLoader").GetComponent<JsonDataLoader>();
@@ -756,8 +1002,8 @@ public static class VerifyViewer
                 Check(notes.Length >= 19,"All mine and normal chart objects load");
                 Check(notes.OfType<TapDrop>().Count(MajdataMineRuntime.IsMine) == 3,"Mine taps and forced stars are recognized");
                 Check(notes.OfType<HoldDrop>().Count(MajdataMineRuntime.IsMine) == 2,"Mine holds are recognized");
-                Check(notes.OfType<TouchDrop>().Count(MajdataMineRuntime.IsMine) == 2,"Mine touch and break mine touch are recognized");
-                Check(notes.OfType<TouchHoldDrop>().Count(MajdataMineRuntime.IsMine) == 2,"Mine touch hold and break mine touch hold are recognized");
+                Check(notes.OfType<TouchDrop>().Count(MajdataMineRuntime.IsMine) == 2,"Mine touches are recognized");
+                Check(notes.OfType<TouchHoldDrop>().Count(MajdataMineRuntime.IsMine) == 2,"Mine touch holds are recognized");
                 Check(notes.OfType<StarDrop>().Count(MajdataMineRuntime.IsMine) >= 3,"Mine slide heads are recognized");
                 Check(notes.OfType<SlideDrop>().Count(MajdataMineRuntime.IsMine) >= 3,"Mine slide chains are recognized");
                 Check(notes.OfType<WifiDrop>().Count(MajdataMineRuntime.IsMine) == 1,"Mine wifi is recognized");
@@ -787,7 +1033,7 @@ public static class VerifyViewer
             {
                 NoteDrop[] notes = Notes();
                 Check(!notes.OfType<TapDrop>().Any(n => MajdataMineRuntime.IsMine(n) && n.time == 2),"Mine taps expire at their timestamp");
-                Check(Hits.Count(h => h == "1n") == 1 && Hits.Count(h => h == "2b") == 1 && Hits.Count(h => h == "3n") == 1,"Mine tap, break tap, and forced star call the normal hit effect once");
+                Check(Hits.Count(h => h == "1n") == 1 && Hits.Count(h => h == "2n") == 1 && Hits.Count(h => h == "3n") == 1,"Mine tap, mine with b, and forced star call the normal hit effect once");
                 Check(Private<GameObject[]>(GameObject.Find("NoteEffects").GetComponent<NoteEffectManager>(),"tapEffects").Any(effect => effect.activeSelf),"Normal hit effect objects activate for mines");
                 foreach (HoldDrop hold in notes.OfType<HoldDrop>().Where(MajdataMineRuntime.IsMine))
                     Check(hold.holdEffect.activeSelf,"Mine holds show the normal hold glow");
@@ -805,7 +1051,7 @@ public static class VerifyViewer
             {
                 NoteDrop[] notes = Notes();
                 Check(!notes.OfType<HoldDrop>().Any(MajdataMineRuntime.IsMine),"Mine holds expire at their end");
-                Check(Hits.Count(h => h == "3n") == 2 && Hits.Count(h => h == "4b") == 1,"Mine hold and break hold play their normal completion effects once");
+                Check(Hits.Count(h => h == "3n") == 2 && Hits.Count(h => h == "4n") == 1,"Mine holds, also with b, play their normal completion effects once");
                 Check(TouchHoldHits == 1,"Mine touch hold creates the ordinary completion effect");
                 FirstSlide = notes.OfType<SlideDrop>().First(n => MajdataMineRuntime.IsMine(n) && n.time < 4);
                 CheckTracing(FirstSlide);
@@ -855,7 +1101,7 @@ public static class VerifyViewer
             }
             else if (Phase == 12 && Frame > CompleteAt)
             {
-                Check(TouchHits == 2,"Break mine touch also creates the ordinary touch effect after a seek");
+                Check(TouchHits == 2,"Another mine touch also creates the ordinary touch effect after a seek");
                 At(8.7f);
             }
             else if (Phase == 13 && Frame > CompleteAt)
@@ -869,7 +1115,7 @@ public static class VerifyViewer
             else if (Phase == 14 && Frame > CompleteAt)
             {
                 Check(Wifi == null && WifiJudgment != null && WifiJudgment.activeSelf,"Mine wifi completes with the normal judgment");
-                Check(TouchHoldHits == 2,"Break mine touch hold creates the ordinary completion effect");
+                Check(TouchHoldHits == 2,"Another mine touch hold creates the ordinary completion effect");
                 Phase = 15;
                 At(12f);
             }

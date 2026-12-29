@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Builds maidit-k v1.0.2 from the supplied Majdata v4.3.1 assemblies.
+// Builds maidit-k v1.0.3 from the supplied Majdata v4.3.1 assemblies.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -9,7 +9,7 @@ using Mono.Cecil.Cil;
 
 internal static class PatchMajdata
 {
-    private const string Version = "1.0.2";
+    private const string Version = "1.0.3";
     private static ModuleDefinition Module;
     private static TypeDefinition Note;
 
@@ -140,6 +140,24 @@ internal static class PatchMajdata
         Instruction pixelRead = sampleRead.Next.Next.Next;
         Instruction firstSampleRead = draw.Body.Instructions.Single(i => i.OpCode == OpCodes.Ldfld && ((FieldReference)i.Operand).Name == "slideStartTime").Next.Next.Next;
         VariableDefinition timing = (VariableDefinition)draw.Body.Instructions.Single(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "getNotes").Previous.Operand;
+        // The bar only skipped marks to its right. Three checks are for beats and timing lines, the last one is for notes.
+        Instruction[] distances = draw.Body.Instructions.Where(i => i.OpCode == OpCodes.Sub && i.Next.Next.Operand is FieldReference && ((FieldReference)i.Next.Next.Operand).Name == "deltatime" && i.Next.Next.Next.Next.OpCode.Name.StartsWith("bgt") && !i.Next.Next.Next.Next.OpCode.Name.StartsWith("bgt.un")).ToArray();
+        if (distances.Length != 4) throw new InvalidOperationException("Unexpected waveform drawing.");
+        foreach (Instruction distance in distances)
+        {
+            bool notes = distance == distances[3];
+            if (notes) InsertBefore(draw,distance,new[] {
+                Instruction.Create(OpCodes.Ldloc,timing),Instruction.Create(OpCodes.Ldfld,Field(Type("SimaiTimingPoint"),"notesContent")),
+                Instruction.Create(OpCodes.Ldloc,timing),Instruction.Create(OpCodes.Ldfld,Field(Type("SimaiTimingPoint"),"currentBpm")),Instruction.Create(OpCodes.Ldloc,timing) });
+            distance.OpCode = OpCodes.Call;
+            distance.Operand = Module.ImportReference(Method(previewType,notes ? "AwayNotes" : "Away"));
+        }
+        Instruction wave = draw.Body.Instructions.First(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "DrawLines");
+        InsertBefore(draw,wave,new[] {Instruction.Create(OpCodes.Call,Module.ImportReference(Method(previewType,"Thin")))});
+        Instruction begin = draw.Body.Instructions[0];
+        InsertBefore(draw,begin,new[] {
+            Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Call,Module.ImportReference(Method(preview.Types.Single(t => t.Name == "MajdataEditorHooks"),"BarIsCurrent"))),
+            Instruction.Create(OpCodes.Brfalse,begin),Instruction.Create(OpCodes.Ret) });
         InsertBefore(draw,drawSlide,new[] {
             Instruction.Create(OpCodes.Ldloc,note),Instruction.Create(OpCodes.Ldfld,Field(Note,"noteContent")),
             Instruction.Create(OpCodes.Ldloc,note),Instruction.Create(OpCodes.Ldfld,Field(Note,"slideStartTime")),
@@ -183,9 +201,10 @@ internal static class PatchMajdata
         TypeDefinition setting = Type("EditorSetting"), request = Type("EditRequestjson"), panel = Type("EditorSettingPanel");
         TypeDefinition options = preview.Types.Single(t => t.Name == "MajdataEditorOptions");
         FieldDefinition current = Field(Type("MainWindow"),"editorSetting");
-        FieldDefinition fills = Flag(setting,"videoFillsWindow");
+        FieldDefinition fills = Flag(setting,"videoFillsWindow"), only = Flag(setting,"videoOnlyWhenRecording");
         FieldDefinition outside = AddField(setting,"backgroundCoverOutside",Module.TypeSystem.Single);
         Flag(request,fills.Name);
+        Flag(request,only.Name);
         AddField(request,outside.Name,outside.FieldType);
         // Set before the base constructor call, like the other defaults, so old settings files keep it.
         MethodDefinition constructor = setting.Methods.Single(m => m.IsConstructor);
@@ -197,6 +216,7 @@ internal static class PatchMajdata
             Instruction.Create(OpCodes.Ldarg_0),
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,fills),
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,outside),
+            Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,only),
             Instruction.Create(OpCodes.Call,Module.ImportReference(Method(options,"Load"))) });
         MethodDefinition save = Method(panel,"Save_Button_Click");
         Instruction write = save.Body.Instructions.Single(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "SaveEditorSetting");
@@ -204,13 +224,15 @@ internal static class PatchMajdata
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldarg_0),
             Instruction.Create(OpCodes.Call,Module.ImportReference(Method(options,"VideoFillsWindow"))),Instruction.Create(OpCodes.Stfld,fills),
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldarg_0),
+            Instruction.Create(OpCodes.Call,Module.ImportReference(Method(options,"VideoOnlyWhenRecording"))),Instruction.Create(OpCodes.Stfld,only),
+            Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldarg_0),
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,outside),
             Instruction.Create(OpCodes.Call,Module.ImportReference(Method(options,"BackgroundCoverOutside"))),Instruction.Create(OpCodes.Stfld,outside) });
 
         MethodDefinition send = AllTypes().SelectMany(t => t.Methods).Single(m => m.Name == "<sendRequestRun>b__0");
         FieldReference body = (FieldReference)send.Body.Instructions.First(i => i.Operand is FieldReference && ((FieldReference)i.Operand).Name == "request").Operand;
         FieldReference window = (FieldReference)send.Body.Instructions.First(i => i.Operand is FieldReference && ((FieldReference)i.Operand).Name == "<>4__this").Operand;
-        BeforeReturns(send,() => new[] {fills,outside}.SelectMany(field => new[] {
+        BeforeReturns(send,() => new[] {fills,outside,only}.SelectMany(field => new[] {
             Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,body),
             Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,window),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,field),
             Instruction.Create(OpCodes.Stfld,Field(request,field.Name)) }).ToArray());
@@ -325,6 +347,35 @@ internal static class PatchMajdata
             Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Call,Module.ImportReference(texts.Methods.Single(m => m.Name == "Translate" && m.IsPublic))) });
     }
 
+    // Slides that start on a touch area. The editor already reads them, apart from what follows here.
+    private static void PatchTouchSlides(ModuleDefinition preview, MethodDefinition sound, Instruction head)
+    {
+        TypeDefinition paths = preview.Types.Single(t => t.Name == "MajdataSlidePath");
+        // The slides after a * forgot the area and kept only the number.
+        MethodDefinition sameHead = Method(Type("SimaiTimingPoint"),"getSameHeadSlide");
+        Instruction number = sameHead.Body.Instructions.Single(i => i.OpCode == OpCodes.Ldflda && ((FieldReference)i.Operand).Name == "startPosition");
+        number.Next.OpCode = OpCodes.Nop;
+        number.Next.Operand = null;
+        number.OpCode = OpCodes.Call;
+        number.Operand = Module.ImportReference(Method(paths,"StartText"));
+        MethodDefinition mirror = Method(Type("Mirror"),"NoteMirrorPart");
+        VariableDefinition original = new VariableDefinition(Module.TypeSystem.String);
+        mirror.Body.Variables.Add(original);
+        BeforeReturns(mirror,() => new[] {
+            Instruction.Create(OpCodes.Ldloc,original),Instruction.Create(OpCodes.Ldarg_1),Instruction.Create(OpCodes.Call,Module.ImportReference(Method(paths,"FixMirror"))) });
+        InsertBefore(mirror,mirror.Body.Instructions[0],new[] {Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Stloc,original)});
+        // The start sounds like a touch.
+        VariableDefinition note = sound.Body.Variables.Single(v => v.VariableType.FullName == Note.FullName);
+        Instruction[] judges = sound.Body.Instructions.SkipWhile(i => i != head).Where(i => i.OpCode == OpCodes.Stfld && ((FieldReference)i.Operand).Name.StartsWith("hasJudge")).Take(3).ToArray();
+        if (string.Join(",",judges.Select(i => ((FieldReference)i.Operand).Name)) != "hasJudgeBreak,hasJudgeEx,hasJudge") throw new InvalidOperationException("Unexpected slide sounds.");
+        foreach (Instruction judge in judges.Skip(1))
+        {
+            InsertBefore(sound,judge,new[] {Instruction.Create(OpCodes.Ldloc,note),Instruction.Create(OpCodes.Ldstr,((FieldReference)judge.Operand).Name)});
+            judge.OpCode = OpCodes.Call;
+            judge.Operand = Module.ImportReference(Method(preview.Types.Single(t => t.Name == "MajdataEditorHooks"),"StartSound"));
+        }
+    }
+
     private static void PatchEditor(string filename, ModuleDefinition preview)
     {
         MethodDefinition title = Type("MainWindow").Methods.Single(m => m.Name == "GetWindowsTitleString" && m.Parameters.Count == 0);
@@ -387,7 +438,16 @@ internal static class PatchMajdata
             noHeadMine, Instruction.Create(OpCodes.Ldloc,firstSlide), Instruction.Create(OpCodes.Ldc_I4_0), Instruction.Create(OpCodes.Blt,finish),
             Instruction.Create(OpCodes.Ldloc,parsed), Instruction.Create(OpCodes.Ldarg_1), Instruction.Create(OpCodes.Ldloc,firstSlide),
             Instruction.Create(OpCodes.Callvirt,substring), Instruction.Create(OpCodes.Ldstr,"m"), Instruction.Create(OpCodes.Callvirt,contains), Instruction.Create(OpCodes.Stfld,slideMine),
-            finish, Instruction.Create(OpCodes.Ldloc,parsed), Instruction.Create(OpCodes.Ret) }) il.Append(instruction);
+            finish }) il.Append(instruction);
+        // A mine is never a break: b has no effect on it.
+        foreach (string[] flags in new[] { new[] {"isBreak","isMine"}, new[] {"isSlideBreak","isSlideMine"} })
+            foreach (Instruction instruction in new[] {
+                Instruction.Create(OpCodes.Ldloc,parsed),
+                Instruction.Create(OpCodes.Ldloc,parsed), Instruction.Create(OpCodes.Ldfld,Field(Note,flags[0])),
+                Instruction.Create(OpCodes.Ldloc,parsed), Instruction.Create(OpCodes.Ldfld,Field(Note,flags[1])), Instruction.Create(OpCodes.Ldc_I4_0), Instruction.Create(OpCodes.Ceq),
+                Instruction.Create(OpCodes.And), Instruction.Create(OpCodes.Stfld,Field(Note,flags[0])) }) il.Append(instruction);
+        il.Append(Instruction.Create(OpCodes.Ldloc,parsed));
+        il.Append(Instruction.Create(OpCodes.Ret));
 
         // Keep answer ticks for mines; omit tap/touch/break hit sounds.
         MethodDefinition sound = Method(Type("MainWindow"), "generateSoundEffectList");
@@ -425,6 +485,7 @@ internal static class PatchMajdata
             Instruction.Create(OpCodes.Ldloc,soundNote), Instruction.Create(OpCodes.Ldfld,mine), Instruction.Create(OpCodes.Brtrue,pathGuard) });
 
         PatchWaveform(preview);
+        PatchTouchSlides(preview,sound,slideHeadRead);
         PatchSettings(preview);
         PatchTiming(preview);
         PatchUpdates(preview);
@@ -459,6 +520,19 @@ internal static class PatchMajdata
         Instruction eachFirst = eachLine.Body.Instructions[0];
         InsertBefore(eachLine,eachFirst,new[] {
             Instruction.Create(OpCodes.Ldarg_1),Instruction.Create(OpCodes.Ldfld,Field(Note,"isMine")),Instruction.Create(OpCodes.Brfalse,eachFirst),Instruction.Create(OpCodes.Ldc_I4_0),Instruction.Create(OpCodes.Ret) });
+        // Neither do slides that start on a touch area, like touches.
+        Instruction eachMine = eachLine.Body.Instructions[0];
+        InsertBefore(eachLine,eachMine,new[] {
+            Instruction.Create(OpCodes.Ldarg_1),Instruction.Create(OpCodes.Ldfld,Field(Note,"touchArea")),Instruction.Create(OpCodes.Ldc_I4,(int)' '),Instruction.Create(OpCodes.Beq,eachMine),Instruction.Create(OpCodes.Ldc_I4_0),Instruction.Create(OpCodes.Ret) });
+        MethodDefinition group = Method(loader,"InstantiateStarGroup");
+        Instruction groupFirst = group.Body.Instructions[0];
+        InsertBefore(group,groupFirst,new[] {
+            Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldarg_1),Instruction.Create(OpCodes.Ldarg_2),
+            Instruction.Create(OpCodes.Call,Hook(runtime,"Build","ViewerTouchSlide")),Instruction.Create(OpCodes.Brfalse,groupFirst),Instruction.Create(OpCodes.Ret) });
+        foreach (string name in new[] {"FixSum","FixCount"})
+            BeforeReturns(Method(loader,name == "FixSum" ? "CountNoteSum" : "CountNoteCount"),() => new[] {
+                Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldarg_1),Instruction.Create(OpCodes.Call,Hook(runtime,name,"ViewerTouchSlide")) });
+        BeforeReturns(Method(Type("TouchDrop"),"Update"),() => new[] {Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Call,Hook(runtime,"AfterUpdate","ViewerTouchSlide"))});
         // Carry independent head and path flags through the existing slide splitter.
         MethodDefinition copy = AllTypes().SelectMany(t => t.Methods).Single(m => m.Name.Contains("<InstantiateStarGroup>b__") && m.HasBody && m.Body.Instructions.Any(i => i.OpCode == OpCodes.Stfld && ((FieldReference)i.Operand).Name == "isSlideBreak"));
         FieldReference source = (FieldReference)copy.Body.Instructions.First(i => i.OpCode == OpCodes.Ldfld && ((FieldReference)i.Operand).Name == "note").Operand;
@@ -491,6 +565,9 @@ internal static class PatchMajdata
         FieldDefinition fill = Flag(request,"videoFillsWindow");
         MethodDefinition start = Method(Type("BGManager"),"Start");
         InsertBefore(start,start.Body.Instructions[0],new[] {Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Call,Hook(runtime,"Attach","ViewerBackground"))});
+        MethodDefinition video = Method(Type("BGManager"),"loadVideo");
+        Instruction opens = video.Body.Instructions[0];
+        InsertBefore(video,opens,new[] {Instruction.Create(OpCodes.Call,Hook(runtime,"SkipsVideo","ViewerBackground")),Instruction.Create(OpCodes.Brfalse,opens),Instruction.Create(OpCodes.Ret)});
         // Only Start, OpStart and Record set the cover color; the other requests do not carry these settings.
         MethodDefinition handle = Method(Type("HttpHandler"),"Update");
         VariableDefinition data = handle.Body.Variables.Single(v => v.VariableType == request);
@@ -502,13 +579,11 @@ internal static class PatchMajdata
                 Instruction.Create(OpCodes.Ldloc,data),Instruction.Create(OpCodes.Ldfld,outside),
                 Instruction.Create(OpCodes.Ldloc,data),Instruction.Create(OpCodes.Ldfld,fill),
                 Instruction.Create(OpCodes.Call,Hook(runtime,"Apply","ViewerBackground")) });
-        // Scrub requests: answer first, then draw.
         FieldDefinition waiting = Field(handle.DeclaringType,"request");
         Instruction ordinary = handle.Body.Instructions[0];
         InsertBefore(handle,ordinary,new[] {
-            Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,waiting),Instruction.Create(OpCodes.Call,Hook(runtime,"Handle","ViewerScrub")),Instruction.Create(OpCodes.Brfalse,ordinary),
-            Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldstr,""),Instruction.Create(OpCodes.Stfld,waiting),
-            Instruction.Create(OpCodes.Call,Hook(runtime,"Draw","ViewerScrub")),Instruction.Create(OpCodes.Ret) });
+            Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldflda,waiting),Instruction.Create(OpCodes.Call,Hook(runtime,"Handle","ViewerScrub")),
+            Instruction.Create(OpCodes.Brfalse,ordinary),Instruction.Create(OpCodes.Ret) });
         ExpandBranches();
         Module.Write(filename);
     }

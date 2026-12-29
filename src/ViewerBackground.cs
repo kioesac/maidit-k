@@ -16,6 +16,7 @@ public sealed class ViewerBackground : MonoBehaviour
     private static float Inside;
     private static float Outside;
     private static bool Fill;
+    private static bool Skip;
     private static Sprite Dim;
     private static Sprite Disc;
     private static Vector2 Baked = new Vector2(-1, -1);
@@ -50,6 +51,10 @@ public sealed class ViewerBackground : MonoBehaviour
     private string scrubbed;
     private bool hasVideo;
     private Sprite scrubCover;
+    private bool scrubSkip;
+    // Stop reloads the scene, but the next scroll needs the same cover again.
+    private static Sprite Kept;
+    private static string KeptFrom;
     private Vector3 scrubScale;
     private bool showsFrame;
     private float time;
@@ -71,9 +76,13 @@ public sealed class ViewerBackground : MonoBehaviour
         Current.Refresh();
     }
 
+    // Set by every request. Record mode and export always show the video.
+    public static void SkipVideo(bool skip) { Skip = skip; }
+    public static bool SkipsVideo() { return Skip; }
+
     public static void Scrub(string folder, float time, float inside, float outside, bool fill, bool first)
     {
-        first |= folder != Current.scrubbed;
+        first |= folder != Current.scrubbed || Skip != Current.scrubSkip;
         if (first) Current.Open(folder);
         if (first || time != Current.time) Current.moved = Time.realtimeSinceStartup;
         Current.time = time;
@@ -101,17 +110,18 @@ public sealed class ViewerBackground : MonoBehaviour
         manager.StopAllCoroutines();
         manager.enabled = false;
         scrubbed = folder;
+        scrubSkip = Skip;
         intro = introEnds = false;
         shade = 0;
         waiting = null;
         string picture = FirstFile(folder, "Cover.png", "Cover.jpg", "Cover.jpeg", "bg.png", "bg.jpg", "bg.jpeg");
-        string movie = FirstFile(folder, "pv.mp4", "mv.mp4", "bg.mp4");
+        string movie = Skip ? null : FirstFile(folder, "pv.mp4", "mv.mp4", "bg.mp4");
         string url = "file://" + movie;
         hasVideo = movie != null;
         // A paused play has this video open already.
         bool open = hasVideo && video.isPrepared && video.url == url;
         showsFrame = open && ShowsVideo() && video.frame >= 0;
-        scrubCover = picture == null ? defaultSprite : SpriteLoader.LoadSpriteFromFile(picture);
+        scrubCover = picture == null ? defaultSprite : LoadCover(picture);
         scrubScale = picture == null ? defaultScale : Vector3.one * (1080f / scrubCover.texture.width);
         jacket.texture = scrubCover.texture;
         sought = -1;
@@ -122,6 +132,14 @@ public sealed class ViewerBackground : MonoBehaviour
         video.url = url;
         video.audioOutputMode = VideoAudioOutputMode.None;
         video.Prepare();
+    }
+
+    private static Sprite LoadCover(string path)
+    {
+        string version = path + "|" + File.GetLastWriteTimeUtc(path).Ticks;
+        if (Kept == null || KeptFrom != version) Kept = SpriteLoader.LoadSpriteFromFile(path);
+        KeptFrom = version;
+        return Kept;
     }
 
     private void ShowScrubbed()

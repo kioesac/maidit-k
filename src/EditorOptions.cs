@@ -12,6 +12,7 @@ public static class MajdataEditorOptions
     private static readonly string[] InsideText = { "背景暗度（内侧）", "Background Dim (inside)", "背景の暗さ（内側）" };
     private static readonly string[] OutsideText = { "背景暗度（外侧）", "Background Dim (outside)", "背景の暗さ（外側）" };
     private static readonly string[] FillsText = { "视频填满整个窗口", "Video fills whole window", "動画をウィンドウ全体に表示" };
+    private static readonly string[] OnlyText = { "仅在录制时显示视频", "Show video only when recording", "録画時のみ動画を表示" };
 
     private static float Parse(string text, float fallback)
     {
@@ -28,7 +29,20 @@ public static class MajdataEditorOptions
         grid.Children.Add(element);
     }
 
-    public static void Load(Window panel, bool fills, float outside)
+    private static Label AddCheck(Window panel, Grid grid, string name, bool value, int row)
+    {
+        CheckBox check = new CheckBox { IsChecked = value, VerticalAlignment = VerticalAlignment.Center };
+        Label label = new Label();
+        StackPanel line = new StackPanel { Orientation = Orientation.Horizontal };
+        line.Children.Add(check);
+        line.Children.Add(label);
+        Grid.SetColumnSpan(line, 2);
+        Place(grid, line, row, 0);
+        panel.RegisterName(name, check);
+        return label;
+    }
+
+    public static void Load(Window panel, bool fills, float outside, bool only)
     {
         // WPF can raise Loaded again on the same window, for example after a theme change.
         if (panel.FindName("VideoFillsWindow") != null) return;
@@ -37,24 +51,19 @@ public static class MajdataEditorOptions
         // Replace the old label: its localization binding would overwrite a changed text.
         grid.Children.Remove(grid.Children.OfType<Label>().Single(label => Grid.GetRow(label) == row));
         foreach (UIElement child in grid.Children)
-            if (Grid.GetRow(child) > row) Grid.SetRow(child, Grid.GetRow(child) + 2);
-        for (int i = 0; i < 2; i++) grid.RowDefinitions.Insert(row + 1, new RowDefinition { Height = GridLength.Auto });
+            if (Grid.GetRow(child) > row) Grid.SetRow(child, Grid.GetRow(child) + 3);
+        for (int i = 0; i < 3; i++) grid.RowDefinitions.Insert(row + 1, new RowDefinition { Height = GridLength.Auto });
 
-        Label insideLabel = new Label(), outsideLabel = new Label(), fillsLabel = new Label();
+        Label insideLabel = new Label(), outsideLabel = new Label();
         TextBox box = new TextBox { Text = outside.ToString() };
-        CheckBox check = new CheckBox { IsChecked = fills, VerticalAlignment = VerticalAlignment.Center };
-        StackPanel line = new StackPanel { Orientation = Orientation.Horizontal };
-        line.Children.Add(check);
-        line.Children.Add(fillsLabel);
-        Grid.SetColumnSpan(line, 2);
         Place(grid, insideLabel, row, 0);
         Place(grid, outsideLabel, row + 1, 0);
         Place(grid, box, row + 1, 1);
-        Place(grid, line, row + 2, 0);
         panel.RegisterName("ViewerCoverOutside", box);
-        panel.RegisterName("VideoFillsWindow", check);
+        Label fillsLabel = AddCheck(panel, grid, "VideoFillsWindow", fills, row + 2);
+        Label onlyLabel = AddCheck(panel, grid, "VideoOnlyWhenRecording", only, row + 3);
 
-        box.SetBinding(UIElement.IsEnabledProperty, new Binding("IsChecked") { Source = check });
+        box.SetBinding(UIElement.IsEnabledProperty, new Binding("IsChecked") { Source = panel.FindName("VideoFillsWindow") });
         box.MouseWheel += (sender, e) => {
             float value = Parse(box.Text, float.NaN);
             // Rounding hides float noise such as 0.70000005.
@@ -66,6 +75,7 @@ public static class MajdataEditorOptions
             insideLabel.Content = InsideText[language.SelectedIndex];
             outsideLabel.Content = OutsideText[language.SelectedIndex];
             fillsLabel.Content = FillsText[language.SelectedIndex];
+            onlyLabel.Content = OnlyText[language.SelectedIndex];
         };
         language.SelectionChanged += (sender, e) => translate();
         translate();
@@ -74,6 +84,11 @@ public static class MajdataEditorOptions
     public static bool VideoFillsWindow(Window panel)
     {
         return ((CheckBox)panel.FindName("VideoFillsWindow")).IsChecked == true;
+    }
+
+    public static bool VideoOnlyWhenRecording(Window panel)
+    {
+        return ((CheckBox)panel.FindName("VideoOnlyWhenRecording")).IsChecked == true;
     }
 
     public static float BackgroundCoverOutside(Window panel, float previous)

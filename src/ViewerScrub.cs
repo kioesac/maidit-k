@@ -12,7 +12,9 @@ using UnityEngine.UI;
 
 public static class ViewerScrub
 {
-    private const int Control = 6, Pause = 3;
+    private const int Control = 6, Pause = 3, Start = 0;
+    // Seconds in which the picture glides to a new position, and the longest way it glides.
+    private const float GlideTime = 0.1f, GlideWay = 3;
 
     // The fields of an editor request that matter here, with the names the editor sends.
     public sealed class Request
@@ -27,6 +29,7 @@ public static class ViewerScrub
         public float backgroundCover;
         public float backgroundCoverOutside;
         public bool videoFillsWindow;
+        public bool videoOnlyWhenRecording;
     }
 
     private sealed class Point
@@ -50,19 +53,35 @@ public static class ViewerScrub
 
     private static Request Wanted;
     private static bool Active;
+    private static float Shown;
+    private static float Left;
     private static string Loaded;
     private static string Header;
     private static readonly List<Point> Points = new List<Point>();
     private static readonly List<Hit> Hits = new List<Hit>();
 
-    // Called with every waiting request. True means that Draw does the work, after the request was answered.
-    public static bool Handle(string request)
+    // Called every frame. True means that nothing is left to do for the app's own handler.
+    public static bool Handle(ref string waiting)
     {
-        if (request == "") return false;
+        // Another thread fills this at any moment and answers as soon as it is empty again. Look once, and only empty what was used.
+        string request = System.Threading.Volatile.Read(ref waiting);
+        if (request == "")
+        {
+            if (Active && Left > 0) Draw();
+            return true;
+        }
         Request wanted = JsonConvert.DeserializeObject<Request>(request);
+        ViewerBackground.SkipVideo(wanted.videoOnlyWhenRecording && (wanted.control == Start || wanted.control == Control));
         if (wanted.control == Control)
         {
+            // The scene is not there yet while the viewer starts, so let the request wait.
+            if (GameObject.Find("AudioTimeProvider") == null) return true;
+            bool glides = Active && wanted.jsonPath == Wanted.jsonPath && wanted.startTime != Shown && Mathf.Abs(wanted.startTime - Shown) <= GlideWay;
+            Left = glides ? GlideTime : 0;
             Wanted = wanted;
+            // Answer first, then draw.
+            waiting = "";
+            Draw();
             return true;
         }
         if (Active && wanted.control != Pause)
@@ -75,11 +94,14 @@ public static class ViewerScrub
         return false;
     }
 
-    public static void Draw()
+    private static void Draw()
     {
         AudioTimeProvider clock = Find<AudioTimeProvider>("AudioTimeProvider");
         // Never spoil a video export.
         if (clock.isStart && clock.isRecord) return;
+        // Every frame goes its share of the way that is left, so the last one is exactly at the wanted position.
+        Shown = Left > Time.unscaledDeltaTime ? Mathf.Lerp(Shown, Wanted.startTime, Time.unscaledDeltaTime / Left) : Wanted.startTime;
+        Left -= Time.unscaledDeltaTime;
         Load(Wanted.jsonPath);
         if (!Active) EndPlay();
         JsonDataLoader loader = Find<JsonDataLoader>("DataLoader");
@@ -89,13 +111,13 @@ public static class ViewerScrub
         loader.smoothSlideAnime = Wanted.smoothSlideAnime;
         counter.ComboSetActive(Wanted.comboStatusType);
         clock.isStart = false;
-        clock.AudioTime = Wanted.startTime;
+        clock.AudioTime = Shown;
         Clear(loader);
         string[] visible = Points.Where(p => clock.AudioTime <= p.End && clock.AudioTime >= Appears(p, loader)).Select(p => p.Json).ToArray();
         if (visible.Length > 0) loader.LoadJson(Header + string.Join(",", visible) + "]}", float.MinValue);
         Settle(loader.notes.transform, clock);
         Count(counter, clock.AudioTime);
-        ViewerBackground.Scrub(Path.GetDirectoryName(Wanted.jsonPath), clock.AudioTime, Wanted.backgroundCover, Wanted.backgroundCoverOutside, Wanted.videoFillsWindow, !Active);
+        ViewerBackground.Scrub(Path.GetDirectoryName(Wanted.jsonPath), Wanted.startTime, Wanted.backgroundCover, Wanted.backgroundCoverOutside, Wanted.videoFillsWindow, !Active);
         Active = true;
     }
 
@@ -129,7 +151,12 @@ public static class ViewerScrub
                 if (type == 1)
                 {
                     float end = (float)note["slideStartTime"] + (float)note["slideTime"];
-                    if (!(bool)note["isSlideNoHead"]) AddHit(point, point.Time, isBreak ? Break : Tap);
+                    bool touch = (string)note["touchArea"] != " ";
+                    if (!(bool)note["isSlideNoHead"])
+                    {
+                        AddHit(point, point.Time + (touch ? 0.05f : 0), isBreak ? Break : touch ? Touch : Tap);
+                        point.HasTouch |= touch;
+                    }
                     AddHit(point, end, (bool)note["isSlideBreak"] ? Break : Slide);
                 }
                 else if (type == 3) AddHit(point, point.Time + 0.05f, isBreak ? Break : Touch);

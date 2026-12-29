@@ -9,6 +9,7 @@
 !/update-log.txt
 !/MINE-NOTES.txt
 !/PREVIEW-BAR.txt
+!/TOUCH-SLIDES.txt
 !/src/
 !/Skin/
 !/graphify-out/
@@ -23,6 +24,7 @@
 /Skin/*
 !/Skin/*mine*.png
 !/Skin/*Mine*.png
+!/Skin/touch*break*.png
 
 /graphify-out/*
 !/graphify-out/graph.json
