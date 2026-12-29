@@ -1,4 +1,4 @@
-# maidit-k v1.0.3 source
+# maidit-k v1.0.4 source
 
 maidit-k is kioesac's personal version of Majdata v4.3.1, adding mine notes, touch slides, individual slide chain duration previews, viewer background settings, a scrolling preview, and a syntax check. See the [project README](../README.md) for downloads and features, and `../update-log.txt`, `../MINE-NOTES.txt`, `../TOUCH-SLIDES.txt`, and `../PREVIEW-BAR.txt` for credits and usage.
 
@@ -9,21 +9,25 @@ This folder contains the source for all maidit-k changes to the supplied compile
 - `PreviewBar.cs`: gray audio waveform and individual slide chain duration spans. Shared timing uses the prefab child counts captured from this viewer.
 - `SlidePath.cs`: the parts of a slide text and the arrows of touch slides. Compiled into both DLLs.
 - `ViewerTouchSlide.cs`: builds touch slides and their start in the viewer. Compiled into `MajdataMineRuntime.dll`.
-- `EditorOptions.cs`: the settings window rows for `Video fills whole window`, `Show video only when recording`, `Background Dim (inside)`, and `Background Dim (outside)`. Compiled into `MajdataPreview.dll`.
-- `EditorHooks.cs`: sends the scroll position to the viewer, reads the clock once the music moves, and adds the Make Mine and Syntax Check menu items. Compiled into `MajdataPreview.dll`, like the next four.
+- `EditorOptions.cs`: the settings window rows for `Video fills whole window`, `Show video only when recording`, `Show sensors`, `Background Dim (inside)`, and `Background Dim (outside)`. Compiled into `MajdataPreview.dll`.
+- `EditorHooks.cs`: sends the scroll position to the viewer, reads the clock once the music moves, and adds the Make Mine and Syntax Check menu items. Compiled into `MajdataPreview.dll`, like the next five.
+- `ExportRange.cs`: the window before a video export, with the start and end time.
 - `EditorText.cs`: the English, Chinese, and Japanese wording of messages.
 - `MineToggle.cs`: turns selected notes into mines and back.
 - `Updater.cs`: downloads the newest GitHub release, compares it with its checksum, and installs it. A release needs a ZIP with a `maidit-k` folder in it.
 - `SyntaxChecker.cs`: finds broken notes and shows them in the Syntax Check window.
 - `ViewerBackground.cs`: the window fill, inside and outside dims, and the black outline on the score and time text. Compiled into `MajdataMineRuntime.dll`.
 - `ViewerScrub.cs`: draws the chart at one moment, without playing it, and glides between moments, for the editor's scrub request. Compiled into `MajdataMineRuntime.dll`.
-- `Build.ps1`: compiles these components and applies the patch to the exact unmodified v4.3.1 input assemblies.
+- `ViewerIdle.cs`: switches off notes that are not due yet, and lets the viewer rest while nothing moves. Compiled into `MajdataMineRuntime.dll`, like the next two.
+- `ViewerSensors.cs`: finds the touch sensors a chart needs at every moment, and draws them.
+- `ViewerExport.cs`: records the video, or a part of it.
+- `Build.ps1`: compiles these components, writes the encoder settings to `ffarguments.txt`, and applies the patch to the exact unmodified v4.3.1 input assemblies.
 - `VerifyEditor.cs`: parser, sound, JSON, JIT, waveform color, and chain timing regression checks.
 - `VerifyMineToggle.cs`: checks for the mine shortcut and the wording.
 - `VerifySyntax.cs`: compares the syntax checker with the parser of the app.
 - `VerifyUpdater.cs`: checks downloading and installing an update with a local server in a temporary folder.
 - `VerifyEditorUi.cs` and `Verify-EditorUi.ps1`: test the renamed launcher, title, chart opening, audio, waveform pixels, segment rows, switching, resizing, zoom, scrolling, music timing, the mine key, the syntax window, and the settings window in a temporary copy.
-- `VerifyViewer.cs` and `Verify-Viewer.ps1`: test mine effects, smooth/stepped tracing, chain completion, counts, seeking, window fill, dims, text outline, late openings, scrubbing, the video setting, and touch slides in a temporary Unity copy.
+- `VerifyViewer.cs` and `Verify-Viewer.ps1`: test mine effects, smooth/stepped tracing, chain completion, counts, seeking, window fill, dims, text outline, late openings, scrubbing, the video setting, touch slides, the sensors, and sleeping notes in a temporary Unity copy.
 - `Mono.Cecil.dll`: Mono.Cecil 0.11.6, used only for building and verification; see `LICENSE_Mono.Cecil.txt`.
 - `VALIDATION.txt`: validation results and practical limits.
 

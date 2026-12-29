@@ -184,8 +184,19 @@ public static class MajdataSlidePath
     // Whether > or < turns clockwise depends on the half in which it starts, as on buttons.
     private static bool Upper(int number) { return number <= 2 || number >= 7; }
 
-    private static readonly string[] Sensors = "ABDE".SelectMany(area => Enumerable.Range(1, 8).Select(number => area + number.ToString())).Concat(new[] { "C" }).ToArray();
+    public static readonly string[] Sensors = "ABDE".SelectMany(area => Enumerable.Range(1, 8).Select(number => area + number.ToString())).Concat(new[] { "C" }).ToArray();
     private static readonly double[][] Middles = Sensors.Select(sensor => At(sensor == "C" ? 0 : Turn(sensor), Radius(sensor))).ToArray();
+
+    // The number of the sensor in Sensors.
+    public static int Closest(params double[] at)
+    {
+        int sensor = 0;
+        for (int k = 1; k < Middles.Length; k++) if (Distance(Middles[k], at) < Distance(Middles[sensor], at)) sensor = k;
+        return sensor;
+    }
+
+    // Button 1 is over sensor A1.
+    public static int SensorOf(string place) { return Array.IndexOf(Sensors, IsArea(place) ? place : "A" + place); }
 
     // The corners of one shape with a touch area. Null when the shape cannot use one, or its points are too close.
     private static List<double[]> Corners(string from, string shape, string via, string to)
@@ -229,9 +240,7 @@ public static class MajdataSlidePath
             {
                 double share = ((arrows.Count + 1) * step - passed) / lengths[i];
                 double[] at = { p[0] + (q[0] - p[0]) * share, p[1] + (q[1] - p[1]) * share };
-                int sensor = 0;
-                for (int k = 1; k < Middles.Length; k++) if (Distance(Middles[k], at) < Distance(Middles[sensor], at)) sensor = k;
-                arrows.Add(new Arrow { X = (float)at[0], Y = (float)at[1], Angle = (float)(Math.Atan2(q[1] - p[1], q[0] - p[0]) * 180 / Math.PI), Sensor = Sensors[sensor] });
+                arrows.Add(new Arrow { X = (float)at[0], Y = (float)at[1], Angle = (float)(Math.Atan2(q[1] - p[1], q[0] - p[0]) * 180 / Math.PI), Sensor = Sensors[Closest(at)] });
             }
             passed += lengths[i];
         }
@@ -280,11 +289,11 @@ public static class MajdataSlidePath
         return result.ToString();
     }
 
+    public static string PlaceText(char area, int number) { return area == ' ' ? number.ToString() : area == 'C' ? "C" : area + number.ToString(); }
+
     // The text of a note's start, for the slides after a *.
     public static string StartText(object note)
     {
-        char area = (char)note.GetType().GetField("touchArea").GetValue(note);
-        string number = note.GetType().GetField("startPosition").GetValue(note).ToString();
-        return area == ' ' ? number : area == 'C' ? "C" : area + number;
+        return PlaceText((char)note.GetType().GetField("touchArea").GetValue(note), (int)note.GetType().GetField("startPosition").GetValue(note));
     }
 }

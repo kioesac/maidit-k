@@ -1,10 +1,10 @@
-maidit-k v1.0.3 - validation
+maidit-k v1.0.4 - validation
 Validated against the supplied Majdata v4.3.1 build.
 
 Original archive SHA-256:
 39ED70988014D10F6A2FB3A8019CC21BF31F9C577BE261200F5429F3C61CB5D1
 
-38203 editor checks passed:
+40361 editor checks passed:
   - Original charts produce the same parsed notes and sound events.
   - Mine taps, holds, touches, touch holds, stars, and wifi slides parse.
   - Mine flags survive serialized chart output.
@@ -23,6 +23,8 @@ Original archive SHA-256:
     ordinary and mine paths, and retain their complete shared duration.
   - Explicit per-segment timing is retained. Incomplete/invalid chain
     text safely falls back to the editor's existing single-line preview.
+  - The wave of the preview bar, drawn column by column, matches the
+    original line except for some single pixels at its edge.
   - The preview bar skips what is out of sight without losing long holds,
     slides, or fireworks that began earlier.
   - Touch slides follow the sensors of the guide they were planned with,
@@ -31,7 +33,7 @@ Original archive SHA-256:
   - All five mirror and rotate menu items move the arrows of slides to
     the mirrored or turned places, for 25 places and four shapes.
 
-229684 mine shortcut and wording checks passed:
+229714 mine shortcut and wording checks passed:
   - Every note form turns into a mine and back without other changes.
   - Every message has English, Chinese, and Japanese wording.
 
@@ -50,10 +52,10 @@ Original archive SHA-256:
   - Outside these checks, a copy of the app updated itself from a local
     stand-in for GitHub and opened again.
 
-114 real editor UI checks passed:
+139 real editor UI checks passed:
   - The actual editor starts and handles an empty-window resize.
   - The renamed maidit-k.exe launcher loads the editor and resources.
-  - The maidit-k v1.0.3 title is retained at startup and with all three
+  - The maidit-k v1.0.4 title is retained at startup and with all three
     normal/mine/mixed chart fixtures open.
   - Normal, mine-only, and mixed chart folders open with generated OGG
     audio using the editor's real initFromFile path.
@@ -65,8 +67,11 @@ Original archive SHA-256:
     spans appear on their own rows, with no extra destination span.
   - Mine chain spans use the purple mine marker color, #B46BFF.
   - The settings window shows both background dims, the window fill,
-    and the recording-only video option in English, Chinese, and Japanese, and saves them. Invalid
-    text keeps the old value, and old settings files still load.
+    the recording-only video option, and the sensor option in English,
+    Chinese, and Japanese, and saves them. Invalid text keeps the old
+    value, and old settings files still load.
+  - The export window takes seconds or minutes and seconds, refuses a
+    wrong part, and sends the part to the viewer only once.
   - The request sent to the viewer carries the new settings.
   - Scrolling sends the newest position to a stand-in viewer, and a slow
     viewer does not slow down the editor.
@@ -77,7 +82,7 @@ Original archive SHA-256:
   - The mine key, the Edit and Tools menu items, and the syntax window
     work on a real chart.
 
-About 4300 Unity player integration checks passed with Direct3D 11
+About 13000 Unity player integration checks passed with Direct3D 11
 enabled (some run once per frame, so the number varies):
   - All mine objects load and use mine sprites and guides.
   - Mine taps, forced stars, slide heads, and holds use the existing hit
@@ -126,7 +131,26 @@ enabled (some run once per frame, so the number varies):
     and counts as a touch. B1 is not button 1 for double stars.
   - Break touches and break touch holds use their own pictures, and count
     as breaks in a play and while scrubbing.
+  - A slide holds the sensor closest to its star in every picture of a
+    play, for all button slide shapes from two buttons and for touch
+    slides. Mines hold no sensor.
+  - The lit sensors are the held ones. With the setting off, the picture
+    is the same as without the feature.
+  - Notes that are not due yet sleep, and a play still shows the same
+    sprites as scrolling to the same time, from three starting points.
+  - A paused viewer rests, and scrolling or playing wakes it.
+  - Stop works when it arrives while a play is still loading.
   - No exceptions were logged during the final run.
+
+Video export, checked by hand with real charts, because the hidden test
+player cannot record:
+  - A part from 0:10 to 0:20 has 600 pictures, and each shows its exact
+    time. Its sound matches the same part of the whole export.
+  - A part of a chart with a background video shows the right place of
+    that video.
+  - The pictures of a whole export match an export of v1.0.3.
+  - Stop during an export ends the encoder, and the next export works.
+  - Two exports in a row show the video in the same folder window.
 
 The ready-to-run application contains no verification hooks or assemblies.
 Original embedded application resources were verified byte for byte.

@@ -207,7 +207,7 @@ internal static class VerifyEditor
             Check(mirror(sample.Text,sample.Type) == sample.Result,"menu " + sample.Type + " turns " + sample.Text + " into " + mirror(sample.Text,sample.Type));
     }
 
-    // The bar skips what is out of sight and thins the wave, without changing what can be seen.
+    // The bar skips what is out of sight and draws the wave in columns, without changing what can be seen.
     private static void CheckBar(Editor editor)
     {
         Assembly preview = AssemblyLoadContext.GetLoadContext(editor.Assembly).LoadFromAssemblyPath(Path.Combine(AppDirectory,"MajdataPreview.dll"));
@@ -227,27 +227,40 @@ internal static class VerifyEditor
             }
         foreach (string endless in new[] {"1h[0:1]","1h[0:0]"}) Check(away(endless,500) == 0,"a hold without a length is always drawn " + endless);
 
-        MethodInfo thin = renderer.GetMethod("Thin");
-        Type point = thin.GetParameters()[0].ParameterType.GetElementType();
-        Assembly drawing = AssemblyLoadContext.GetLoadContext(editor.Assembly).LoadFromAssemblyName(new AssemblyName("System.Drawing.Common"));
-        Type bitmap = drawing.GetType("System.Drawing.Bitmap",true), graphics = drawing.GetType("System.Drawing.Graphics",true), pen = drawing.GetType("System.Drawing.Pen",true);
+        MethodInfo wave = renderer.GetMethod("DrawWave");
+        Type graphics = wave.GetParameters()[0].ParameterType, pen = wave.GetParameters()[1].ParameterType, point = wave.GetParameters()[2].ParameterType.GetElementType();
+        Type bitmap = graphics.Assembly.GetType("System.Drawing.Bitmap",true);
         Random random = new Random(3);
-        Array points = Array.CreateInstance(point,14000);
-        for (int i = 0; i < points.Length; i++) points.SetValue(Activator.CreateInstance(point,new object[] {i * 720f / points.Length,(float)(37 + 30 * Math.Sin(i / 900.0) * (random.NextDouble() * 2 - 1))}),i);
-        int[][] pictures = new int[2][];
-        Array thinned = (Array)thin.Invoke(null,new object[] {points});
-        for (int k = 0; k < 2; k++)
+        // 20 points on a pixel is the normal zoom. With less than one, the line is wider than a pixel.
+        foreach (int count in new[] {14000,900,300})
         {
-            object picture = Activator.CreateInstance(bitmap,new object[] {720,75}), draw = graphics.GetMethod("FromImage").Invoke(null,new[] {picture});
-            object gray = Activator.CreateInstance(pen,new[] {renderer.GetMethod("WaveColor").Invoke(null,null),0.05f});
-            graphics.GetMethod("DrawLines",new[] {pen,point.MakeArrayType()}).Invoke(draw,new[] {gray,k == 0 ? points : thinned});
-            graphics.GetMethod("Flush",Type.EmptyTypes).Invoke(draw,null);
-            pictures[k] = new int[720 * 75];
-            for (int i = 0; i < pictures[k].Length; i++) pictures[k][i] = bitmap.GetMethod("GetPixel").Invoke(picture,new object[] {i % 720,i / 720}).GetHashCode();
+            Array points = Array.CreateInstance(point,count);
+            for (int i = 0; i < count; i++) points.SetValue(Activator.CreateInstance(point,new object[] {i * 720f / count,(float)(37 + 30 * Math.Sin(i * 15.0 / count) * (random.NextDouble() * 2 - 1))}),i);
+            bool[][] pictures = new bool[2][];
+            for (int k = 0; k < 2; k++)
+            {
+                object picture = Activator.CreateInstance(bitmap,new object[] {720,75}), draw = graphics.GetMethod("FromImage").Invoke(null,new[] {picture});
+                object gray = Activator.CreateInstance(pen,new[] {renderer.GetMethod("WaveColor").Invoke(null,null),720f / count});
+                if (k == 0) graphics.GetMethod("DrawLines",new[] {pen,point.MakeArrayType()}).Invoke(draw,new[] {gray,points});
+                else wave.Invoke(null,new[] {draw,gray,points});
+                graphics.GetMethod("Flush",Type.EmptyTypes).Invoke(draw,null);
+                pictures[k] = new bool[720 * 75];
+                for (int i = 0; i < pictures[k].Length; i++)
+                {
+                    object color = bitmap.GetMethod("GetPixel").Invoke(picture,new object[] {i % 720,i / 720});
+                    pictures[k][i] = (byte)color.GetType().GetProperty("A").GetValue(color) > 0;
+                }
+            }
+            for (int x = 0; x < 719; x++)
+            {
+                int[] line = Enumerable.Range(0,75).Where(y => pictures[0][y * 720 + x]).ToArray(), filled = Enumerable.Range(0,75).Where(y => pictures[1][y * 720 + x]).ToArray();
+                Check(filled.Length > 0 && filled.Length == filled.Last() - filled.First() + 1 && filled.Intersect(line).Any(),"the wave has no holes with " + count + " points at " + x);
+            }
+            // A peak between two pixels may be on the other one.
+            int different = pictures[0].Where((drawn,i) => drawn != pictures[1][i]).Count(), all = pictures[0].Count(drawn => drawn);
+            Check(different <= all / 10,"the wave looks the same with " + count + " points: " + different + " of " + all + " pixels differ");
         }
-        int different = pictures[0].Where((color,i) => color != pictures[1][i]).Count();
-        Check(thinned.Length <= 4 * 721 && different <= 720 * 75 / 1000,"the thinned wave looks the same: " + thinned.Length + " points, " + different + " pixels differ");
-        Check(((Array)thin.Invoke(null,new object[] {Array.CreateInstance(point,0)})).Length == 0,"an empty wave stays empty");
+        wave.Invoke(null,new object[] {null,null,Array.CreateInstance(point,0)});
     }
 
     // One note group every second from second 2.
@@ -370,6 +383,11 @@ internal static class VerifyEditor
         {
             var timings = new List<object>();
             WriteChart(patched,Path.Combine(Path.GetDirectoryName(args[2]),"touchslides"),new[] {"B1-5[4:1]","1-B5[4:1]","B7b-4[4:1]b","B1m-5m[4:1]","B1-5[4:1]*-4[4:1]/B5","B1-5[4:1]/1-4[4:1]","1-B4-7[4:1]","E3>E1[4:1]","1VB73[4:1]","C-A3[4:1]/D1vD4[4:1]","B1-5p2[4:1]","B1!-5[4:1]","1/5/B1-5[4:1]","1/B1x-5[4:1]","B3^B8[4:1]/B3","B1b/1","Chb[4:1]","E2b/E4b/A1hb[4:1]","B1bm-5[4:1]bm","1m/3bm/B5m/E3bm","Ch[4:1]m/A5h[4:1]bm","1w5[4:1]m/3w7[4:1]bm","1h[4:1]m/5h[4:1]bm"});
+            // Every slide shape from button 1 and from button 6, two at a time.
+            Func<int,int,int> button = (from,steps) => (from + steps - 1) % 8 + 1;
+            Func<int,IEnumerable<string>> shapes = from => new[] { new { Shape="-",Steps="23456" }, new { Shape="<",Steps="01234567" }, new { Shape=">",Steps="01234567" }, new { Shape="^",Steps="123567" }, new { Shape="v",Steps="123567" }, new { Shape="p",Steps="01234567" }, new { Shape="q",Steps="01234567" }, new { Shape="pp",Steps="01234567" }, new { Shape="qq",Steps="01234567" }, new { Shape="s",Steps="4" }, new { Shape="z",Steps="4" }, new { Shape="w",Steps="4" }, new { Shape="V" + button(from,2),Steps="4567" }, new { Shape="V" + button(from,6),Steps="1234" } }.SelectMany(shape => shape.Steps.Select(steps => from + shape.Shape + button(from,steps - '0') + "[4:1]"));
+            WriteChart(patched,Path.Combine(Path.GetDirectoryName(args[2]),"sensors"),shapes(1).Zip(shapes(6),(one,six) => one + "/" + six).ToArray());
+            WriteChart(patched,Path.Combine(Path.GetDirectoryName(args[2]),"presses"),new[] {"1","2h[4:1]","B3","Ch[4:1]","1m","1h[4:1]m","B1m","Ch[4:1]m","1m-5[4:1]m","E2/D3","1-5[4:1]m","1m-5[4:1]"});
             string[] sample = { "1m/5", "2bm", "3$m", "3mh[2:1]", "4bmh[2:1]", "A1m", "Ch[2:1]m", "1m-5m[4:1]", "2-6[4:1]m", "3m-7[4:1]", "4m-6-8[2:1]m", "5mw1[4:1]m", "B2bm", "Ch[4:1]bm", "1/3/5/7" };
             double[] times = {2,2,2,2.1,2.1,2.2,2.3,3,4,5,6,8,8.1,8.2,10};
             for (int i = 0; i < sample.Length; i++)

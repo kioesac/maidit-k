@@ -129,7 +129,7 @@ public static class VerifyEditorUi
         Check(requests[0].Control == 6 && Math.Abs(Start(requests[0]) - Position()) < .001 && Position() > 0,"Scrolling sends the music position");
         JsonElement chart = JsonDocument.Parse(File.ReadAllText(requests[0].Data.GetProperty("jsonPath").GetString())).RootElement;
         Check(chart.GetProperty("timingList").GetArrayLength() == 13 && chart.GetProperty("diffNum").GetInt32() == 4 && chart.GetProperty("title").GetString() == "Mine Update mixed","Scrolling writes the open chart for the viewer");
-        Check(new[] {"noteSpeed","touchSpeed","audioSpeed","smoothSlideAnime","comboStatusType","backgroundCover","backgroundCoverOutside","videoFillsWindow","videoOnlyWhenRecording"}.All(name => requests[0].Data.TryGetProperty(name,out _)),"Scrolling sends the viewer settings");
+        Check(new[] {"noteSpeed","touchSpeed","audioSpeed","smoothSlideAnime","comboStatusType","backgroundCover","backgroundCoverOutside","videoFillsWindow","videoOnlyWhenRecording","showSensors"}.All(name => requests[0].Data.TryGetProperty(name,out _)),"Scrolling sends the viewer settings");
 
         Delay = 100;
         Clear();
@@ -216,7 +216,7 @@ public static class VerifyEditorUi
         RichTextBox box = (RichTextBox)Field("FumenContent");
         Menu menu = (Menu)((MenuItem)Field("MenuEdit")).Parent;
         Check(menu.Items.OfType<MenuItem>().All(item => !"GitHub".Equals(item.Header)) && menu.Items.Count == 6,"The GitHub menu is gone and the others stay: " + menu.Items.Count);
-        Check((string)Field("MAJDATA_VERSION_STRING") == "v1.0.3","Update checks compare with this release");
+        Check((string)Field("MAJDATA_VERSION_STRING") == "v1.0.4","Update checks compare with this release");
         MenuItem mine = ((MenuItem)Field("MenuEdit")).Items.OfType<MenuItem>().Single(item => item.InputGestureText == "Ctrl+M");
         Check((string)mine.Header == "Make Mine / Undo Mine","Edit menu names the mine tool: " + mine.Header);
         InputBinding key = box.InputBindings.Cast<InputBinding>().Single(binding => binding.Gesture is KeyGesture && ((KeyGesture)binding.Gesture).Key == Key.M);
@@ -249,6 +249,65 @@ public static class VerifyEditorUi
         Pump(700);
         Call("SetSavedState",true);
         Check(errors.Content == null,"The count disappears when nothing is broken");
+    }
+
+    private static void CheckExport()
+    {
+        Type range = AppDomain.CurrentDomain.GetAssemblies().Single(assembly => assembly.GetName().Name == "MajdataPreview").GetType("MajdataExportRange");
+        Func<string,double> seconds = text => (double)range.GetMethod("Seconds").Invoke(null,new object[] {text});
+        foreach (var good in new[] { new { Text="",Time=0.0 }, new { Text=" 12 ",Time=12.0 }, new { Text="7.25",Time=7.25 }, new { Text="7,25",Time=7.25 }, new { Text="1:05.5",Time=65.5 }, new { Text="10:00",Time=600.0 } })
+            Check(seconds(good.Text) == good.Time,"\"" + good.Text + "\" is a time of " + good.Time + ": " + seconds(good.Text));
+        foreach (string wrong in new[] {"abc","-3","1:","1:2:3","1e3","NaN",":"}) Check(double.IsNaN(seconds(wrong)),"\"" + wrong + "\" is no time");
+        FieldInfo from = range.GetField("From"), to = range.GetField("To");
+        // The window is modal, so its answers are given by a later turn of the message loop.
+        Func<Action<Window,TextBox[],Button[]>,bool> ask = answer => {
+            Exception problem = null;
+            Editor.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle,new Action(() => {
+                Window window = Editor.OwnedWindows.Cast<Window>().Single(child => child.IsVisible);
+                try { answer(window,Children<TextBox>(window).ToArray(),Children<Button>(window).ToArray()); }
+                catch (Exception exception) { problem = exception; }
+                if (window.IsVisible) window.Close();
+            }));
+            bool result = (bool)range.GetMethod("Ask").Invoke(null,new object[] {Editor});
+            if (problem != null) throw problem;
+            return result;
+        };
+        Action<Button> press = button => button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Check(ask((window,boxes,buttons) => { RenderWindow("export.png",window,2); press(buttons[0]); }) && (float)from.GetValue(null) == 0 && (float)to.GetValue(null) == 0,"Empty times export the whole song");
+        Check(!ask((window,boxes,buttons) => {
+            foreach (string[] wrong in new[] { new[] {"x",""}, new[] {"","x"}, new[] {"5","5"}, new[] {"5","4"}, new[] {"5","0"}, new[] {"99",""} })
+            {
+                boxes[0].Text = wrong[0];
+                boxes[1].Text = wrong[1];
+                press(buttons[0]);
+                TextBlock problem = Children<TextBlock>(window).Single(text => text.Foreground == Brushes.Firebrick);
+                Check(window.IsVisible && problem.IsVisible && problem.Text != "","A wrong part is not exported: " + string.Join(" to ",wrong));
+            }
+            RenderWindow("export-wrong.png",window,2);
+        }) && (float)from.GetValue(null) == 0,"Closing the window does not export");
+        Check(ask((window,boxes,buttons) => { boxes[0].Text = "0:03.5"; boxes[1].Text = "99"; press(buttons[0]); }) && (float)from.GetValue(null) == 3.5f && (float)to.GetValue(null) == 0,"An end after the song is the end of the song");
+        Check(ask((window,boxes,buttons) => { boxes[0].Text = "0:03.5"; boxes[1].Text = "8"; press(buttons[0]); }) && (float)from.GetValue(null) == 3.5f && (float)to.GetValue(null) == 8,"A part is exported");
+        JsonElement sent = FilledRequest();
+        Check(Math.Abs(sent.GetProperty("startTime").GetSingle() - 3.5 - Position()) < .001 && sent.GetProperty("exportEnd").GetSingle() == 8,"The viewer request carries the part");
+        range.GetMethod("Reset").Invoke(null,null);
+        sent = FilledRequest();
+        Check(Math.Abs(sent.GetProperty("startTime").GetSingle() - Position()) < .001 && sent.GetProperty("exportEnd").GetSingle() == 0,"The next request is not about that part");
+    }
+
+    // The viewer request is filled by the code the editor uses, without sending it.
+    private static JsonElement FilledRequest()
+    {
+        const string fill = "<sendRequestRun>b__0";
+        const BindingFlags members = BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic;
+        Type closure = Editor.GetType().GetNestedTypes(BindingFlags.NonPublic).Single(type => type.GetMethod(fill,members) != null);
+        object call = Activator.CreateInstance(closure,true);
+        FieldInfo requestField = closure.GetField("request",members);
+        object request = Activator.CreateInstance(requestField.FieldType,true);
+        requestField.SetValue(call,request);
+        closure.GetField("<>4__this",members).SetValue(call,Editor);
+        closure.GetMethod(fill,members).Invoke(call,null);
+        Type json = AppDomain.CurrentDomain.GetAssemblies().Single(assembly => assembly.GetName().Name == "Newtonsoft.Json").GetType("Newtonsoft.Json.JsonConvert");
+        return JsonDocument.Parse((string)json.GetMethod("SerializeObject",new[] {typeof(object)}).Invoke(null,new[] {request})).RootElement;
     }
 
     private static IEnumerable<T> Children<T>(DependencyObject root) where T : DependencyObject
@@ -376,11 +435,11 @@ public static class VerifyEditorUi
     private static void ReadOldSettings()
     {
         // The added names are removed, as in a file written by an earlier version.
-        File.WriteAllLines("EditorSetting.json",File.ReadAllLines("EditorSetting.json").Where(line => !line.Contains("MineKey") && !line.Contains("backgroundCoverOutside") && !line.Contains("videoFillsWindow") && !line.Contains("videoOnlyWhenRecording")));
+        File.WriteAllLines("EditorSetting.json",File.ReadAllLines("EditorSetting.json").Where(line => !line.Contains("MineKey") && !line.Contains("backgroundCoverOutside") && !line.Contains("videoFillsWindow") && !line.Contains("videoOnlyWhenRecording") && !line.Contains("showSensors")));
         string text = File.ReadAllText("EditorSetting.json");
         Check(!text.Contains("Outside") && !text.Contains("videoFills") && !text.Contains("videoOnly") && text.Contains("backgroundCover"),"Old settings file has none of the new fields");
         Call("ReadEditorSetting");
-        Check(!(bool)Setting("videoFillsWindow") && !(bool)Setting("videoOnlyWhenRecording") && (float)Setting("backgroundCoverOutside") == 0.6f,"Old settings file gives the new defaults");
+        Check(!(bool)Setting("videoFillsWindow") && !(bool)Setting("videoOnlyWhenRecording") && !(bool)Setting("showSensors") && (float)Setting("backgroundCoverOutside") == 0.6f,"Old settings file gives the new defaults");
         Check((string)Setting("MineKey") == "Ctrl+M","Old settings file gives the default mine key");
     }
 
@@ -396,6 +455,8 @@ public static class VerifyEditorUi
     private static TextBox Outside(Window panel) { return (TextBox)panel.FindName("ViewerCoverOutside"); }
     private static CheckBox Fills(Window panel) { return (CheckBox)panel.FindName("VideoFillsWindow"); }
     private static CheckBox Only(Window panel) { return (CheckBox)panel.FindName("VideoOnlyWhenRecording"); }
+
+    private static CheckBox Sensors(Window panel) { return (CheckBox)panel.FindName("ShowSensors"); }
 
     private static void Click(Window panel,string button)
     {
@@ -420,15 +481,15 @@ public static class VerifyEditorUi
         Grid grid = (Grid)panel.Content;
         TextBox inside = (TextBox)panel.FindName("ViewerCover"), outside = Outside(panel);
         CheckBox fills = Fills(panel);
-        StackPanel line = (StackPanel)fills.Parent, next = (StackPanel)Only(panel).Parent;
+        StackPanel line = (StackPanel)fills.Parent, next = (StackPanel)Only(panel).Parent, last = (StackPanel)Sensors(panel).Parent;
         int row = Grid.GetRow(inside);
-        Check(Grid.GetRow(outside) == row + 1 && Grid.GetRow(line) == row + 2 && Grid.GetRow(next) == row + 3,"New settings follow the inside dim row");
+        Check(Grid.GetRow(outside) == row + 1 && Grid.GetRow(line) == row + 2 && Grid.GetRow(next) == row + 3 && Grid.GetRow(last) == row + 4,"New settings follow the inside dim row");
         int[] rows = grid.Children.Cast<UIElement>().Where(child => Grid.GetColumn(child) == 0).Select(child => Grid.GetRow(child)).OrderBy(value => value).ToArray();
         Check(rows.SequenceEqual(Enumerable.Range(0,grid.RowDefinitions.Count)),"Every settings row holds exactly one entry: " + string.Join(",",rows));
         Check(outside.ActualHeight == inside.ActualHeight && outside.ActualWidth == inside.ActualWidth && outside.Background == inside.Background && outside.Foreground == inside.Foreground,"Outside dim box matches the inside box");
         ComboBox language = (ComboBox)panel.FindName("LanguageComboBox");
-        Func<string> labels = () => string.Join("|",grid.Children.OfType<Label>().Where(label => Grid.GetRow(label) == row || Grid.GetRow(label) == row + 1).OrderBy(label => Grid.GetRow(label)).Concat(line.Children.OfType<Label>()).Concat(next.Children.OfType<Label>()).Select(label => (string)label.Content));
-        string[] expected = { "背景暗度（内侧）|背景暗度（外侧）|视频填满整个窗口|仅在录制时显示视频","Background Dim (inside)|Background Dim (outside)|Video fills whole window|Show video only when recording","背景の暗さ（内側）|背景の暗さ（外側）|動画をウィンドウ全体に表示|録画時のみ動画を表示" };
+        Func<string> labels = () => string.Join("|",grid.Children.OfType<Label>().Where(label => Grid.GetRow(label) == row || Grid.GetRow(label) == row + 1).OrderBy(label => Grid.GetRow(label)).Concat(line.Children.OfType<Label>()).Concat(next.Children.OfType<Label>()).Concat(last.Children.OfType<Label>()).Select(label => (string)label.Content));
+        string[] expected = { "背景暗度（内侧）|背景暗度（外侧）|视频填满整个窗口|仅在录制时显示视频|显示触摸感应区","Background Dim (inside)|Background Dim (outside)|Video fills whole window|Show video only when recording|Show sensors","背景の暗さ（内側）|背景の暗さ（外側）|動画をウィンドウ全体に表示|録画時のみ動画を表示|センサーを表示" };
         foreach (int index in new[] {0,2,1})
         {
             language.SelectedIndex = index;
@@ -436,7 +497,7 @@ public static class VerifyEditorUi
             Check(labels() == expected[index],"Settings labels follow the language: " + labels());
             RenderWindow("settings-" + index + ".png",panel,2);
         }
-        Check(fills.IsChecked == false && Only(panel).IsChecked == false && outside.Text == "0.6" && !outside.IsEnabled,"Settings start with the defaults and a disabled outside box");
+        Check(fills.IsChecked == false && Only(panel).IsChecked == false && Sensors(panel).IsChecked == false && outside.Text == "0.6" && !outside.IsEnabled,"Settings start with the defaults and a disabled outside box");
         fills.IsChecked = true;
         Check(outside.IsEnabled,"Outside box is enabled while the video fills the window");
         fills.IsChecked = false;
@@ -453,11 +514,11 @@ public static class VerifyEditorUi
         Check(outside.Text == "x","Mouse wheel leaves invalid text alone");
         inside.Text = "0.4";
         outside.Text = "0.25";
-        Only(panel).IsChecked = true;
+        Only(panel).IsChecked = Sensors(panel).IsChecked = true;
         RenderWindow("settings.png",panel,2);
         Click(panel,"Save_Button");
         Check(!panel.IsVisible,"Saving closes the settings window");
-        Check(Saved("videoFillsWindow").GetBoolean() && Saved("videoOnlyWhenRecording").GetBoolean() && Saved("backgroundCoverOutside").GetSingle() == 0.25f && Saved("backgroundCover").GetSingle() == 0.4f,"Settings file holds the saved values");
+        Check(Saved("videoFillsWindow").GetBoolean() && Saved("videoOnlyWhenRecording").GetBoolean() && Saved("showSensors").GetBoolean() && Saved("backgroundCoverOutside").GetSingle() == 0.25f && Saved("backgroundCover").GetSingle() == 0.4f,"Settings file holds the saved values");
     }
 
     private static void CheckSavedSettings()
@@ -469,23 +530,12 @@ public static class VerifyEditorUi
         panel.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
         Check(((Grid)panel.Content).RowDefinitions.Count == rows,"A repeated Loaded event does not add the rows twice");
         Outside(panel).Text = "0.9";
-        Fills(panel).IsChecked = Only(panel).IsChecked = false;
+        Fills(panel).IsChecked = Only(panel).IsChecked = Sensors(panel).IsChecked = false;
         Click(panel,"Cancel_Button");
-        Check((bool)Setting("videoFillsWindow") && (bool)Setting("videoOnlyWhenRecording") && (float)Setting("backgroundCoverOutside") == 0.25f,"Cancel keeps the saved values");
+        Check((bool)Setting("videoFillsWindow") && (bool)Setting("videoOnlyWhenRecording") && (bool)Setting("showSensors") && (float)Setting("backgroundCoverOutside") == 0.25f,"Cancel keeps the saved values");
 
-        // The viewer request is filled by the code the editor uses, without sending it.
-        const string fill = "<sendRequestRun>b__0";
-        const BindingFlags members = BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic;
-        Type closure = Editor.GetType().GetNestedTypes(BindingFlags.NonPublic).Single(type => type.GetMethod(fill,members) != null);
-        object call = Activator.CreateInstance(closure,true);
-        FieldInfo requestField = closure.GetField("request",members);
-        object request = Activator.CreateInstance(requestField.FieldType,true);
-        requestField.SetValue(call,request);
-        closure.GetField("<>4__this",members).SetValue(call,Editor);
-        closure.GetMethod(fill,members).Invoke(call,null);
-        Type json = AppDomain.CurrentDomain.GetAssemblies().Single(assembly => assembly.GetName().Name == "Newtonsoft.Json").GetType("Newtonsoft.Json.JsonConvert");
-        JsonElement sent = JsonDocument.Parse((string)json.GetMethod("SerializeObject",new[] {typeof(object)}).Invoke(null,new[] {request})).RootElement;
-        Check(sent.GetProperty("videoFillsWindow").GetBoolean() && sent.GetProperty("videoOnlyWhenRecording").GetBoolean() && sent.GetProperty("backgroundCoverOutside").GetSingle() == 0.25f && sent.GetProperty("backgroundCover").GetSingle() == 0.4f,"Viewer request JSON carries the new values");
+        JsonElement sent = FilledRequest();
+        Check(sent.GetProperty("videoFillsWindow").GetBoolean() && sent.GetProperty("videoOnlyWhenRecording").GetBoolean() && sent.GetProperty("showSensors").GetBoolean() && sent.GetProperty("backgroundCoverOutside").GetSingle() == 0.25f && sent.GetProperty("backgroundCover").GetSingle() == 0.4f,"Viewer request JSON carries the new values");
 
         foreach (string invalid in new[] {"","abc","NaN","1e99","0,6"}) SaveOutside(invalid,0.25f);
         SaveOutside("5",1f);
@@ -515,7 +565,7 @@ public static class VerifyEditorUi
             if (Phase == 0)
             {
                 Check(Editor.IsLoaded && Editor.IsVisible,"Editor starts and shows its actual window");
-                Check(Editor.Title == "maidit-k v1.0.3","Editor starts with the maidit-k release title");
+                Check(Editor.Title == "maidit-k v1.0.4","Editor starts with the maidit-k release title");
                 Call("DrawWave");
                 Check(!(bool)Field("isDrawing"),"Empty editor waveform redraw completes");
                 Editor.Width = InitialWidth + 40;
@@ -533,7 +583,7 @@ public static class VerifyEditorUi
                 string path = Path.Combine(Directory,Fixtures[Fixture]);
                 Call("initFromFile",path);
                 Check((string)Field("maidataDir") == path,"Open chart through the editor: " + Fixtures[Fixture]);
-                Check(Editor.Title.StartsWith("maidit-k v1.0.3 - "),"Editor retains the release title with a chart open: " + Fixtures[Fixture]);
+                Check(Editor.Title.StartsWith("maidit-k v1.0.4 - "),"Editor retains the release title with a chart open: " + Fixtures[Fixture]);
                 Check(((short[][])Field("waveRaws"))[0].Length > 1,"Chart audio is decoded: " + Fixtures[Fixture]);
                 Check((double)Field("songLength") > 5,"Chart audio length is valid: " + Fixtures[Fixture]);
                 Check(!(bool)Field("isDrawing"),"Opening chart finishes waveform drawing: " + Fixtures[Fixture]);
@@ -583,6 +633,7 @@ public static class VerifyEditorUi
                 Timer.Stop();
                 CheckScrolling();
                 CheckEditing();
+                CheckExport();
                 Timer.Start();
                 Phase = 5;
                 return;

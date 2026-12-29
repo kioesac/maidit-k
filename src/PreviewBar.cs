@@ -7,25 +7,39 @@ public static class MajdataPreviewBar
 {
     public static Color WaveColor() { return Color.FromArgb(82, 136, 136, 136); }
 
-    // The wave has up to 20 times more points than the bar has pixels. The first, lowest, highest and last point of
-    // each pixel column draw the same picture in a third of the time.
-    public static PointF[] Thin(PointF[] points)
+    // The same picture as one line through all points, which have up to 20 on every pixel. A line of that length takes
+    // most of the time of the whole bar, so this only fills each pixel column from its lowest to its highest place.
+    public static void DrawWave(Graphics graphics, Pen pen, PointF[] points)
     {
-        List<PointF> kept = new List<PointF>();
-        for (int first = 0, next; first < points.Length; first = next)
+        if (points.Length < 2) return;
+        // Zoomed in, the points are apart and the line gets wider than a pixel.
+        if (pen.Width > 1)
         {
-            float column = MathF.Floor(points[first].X + 0.5f);
-            int low = first, high = first;
-            for (next = first; next < points.Length && MathF.Floor(points[next].X + 0.5f) == column; next++)
-            {
-                if (points[next].Y < points[low].Y) low = next;
-                if (points[next].Y > points[high].Y) high = next;
-            }
-            int[] order = { first, Math.Min(low, high), Math.Max(low, high), next - 1 };
-            for (int i = 0; i < 4; i++) if (i == 0 || order[i] > order[i - 1]) kept.Add(points[order[i]]);
+            graphics.DrawLines(pen, points);
+            return;
         }
-        return kept.ToArray();
+        List<Rectangle> columns = new List<Rectangle>();
+        int column = Pixel(points[0].X);
+        float low = points[0].Y, high = low;
+        for (int i = 1; i < points.Length; i++)
+        {
+            PointF from = points[i - 1], to = points[i];
+            for (int last = Pixel(to.X); column < last; column++)
+            {
+                float edge = from.Y + (to.Y - from.Y) * (column + 0.5f - from.X) / (to.X - from.X);
+                columns.Add(Column(column, Math.Min(low, edge), Math.Max(high, edge)));
+                low = high = edge;
+            }
+            low = Math.Min(low, to.Y);
+            high = Math.Max(high, to.Y);
+        }
+        columns.Add(Column(column, low, high));
+        using (SolidBrush brush = new SolidBrush(pen.Color)) graphics.FillRectangles(brush, columns.ToArray());
     }
+
+    private static int Pixel(float place) { return (int)MathF.Floor(place + 0.5f); }
+
+    private static Rectangle Column(int x, float low, float high) { return new Rectangle(x, Pixel(low), 1, Pixel(high) - Pixel(low) + 1); }
 
     // How far a mark is from the middle of the bar. The bar skips marks that are further away than its half width.
     // The shorter way back leaves room for marks that reach into the bar from the left.

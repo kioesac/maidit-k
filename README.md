@@ -2,12 +2,12 @@
 
 maidit-k is kioesac's customized version of Majdata v4.3.1, a chart editor and viewer for maimai charts. It adds mine notes, touch slides, a preview that follows your scrolling, a syntax check, and a background that can fill the whole viewer window. It is free to use.
 
-The current version is v1.0.3. The [update log](update-log.txt) lists what changed.
+The current version is v1.0.4. The [update log](update-log.txt) lists what changed.
 
 ## Download
 
 1. Install the [.NET 6 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/6.0) for Windows if you do not have it.
-2. Download [maidit-k-v1.0.3.zip](https://github.com/kioesac/maidit-k/releases/download/v1.0.3/maidit-k-v1.0.3.zip).
+2. Download [maidit-k-v1.0.4.zip](https://github.com/kioesac/maidit-k/releases/download/v1.0.4/maidit-k-v1.0.4.zip).
 3. Extract the whole folder and keep its files together.
 4. Run `maidit-k.exe`.
 
@@ -62,6 +62,14 @@ Line 4: missing "]" in 5h[4:1
 
 Double-click a problem to select its text in the chart.
 
+### Sensors
+
+Turn on "Show sensors" in the editor settings to see the touch sensors behind the notes. The ones a player has to touch light up. A slide lights every sensor on its way, and always the one closest to its star. Mines light nothing. Exported videos show the sensors too.
+
+### Video export
+
+Export Video asks for a start and an end time, such as `1:05.5`. Leave both empty to export the whole song.
+
 ### Viewer background
 
 The editor settings window has four background settings. Press Stop and then Play after you change them.
@@ -91,7 +99,7 @@ The viewer plays charts automatically. It does not judge input, so you cannot pr
 
 The changes are in [src/](src/). They patch the compiled Majdata v4.3.1 files, so this repository does not contain the full Majdata source. [src/README.md](src/README.md) explains how to build and test them.
 
-v1.0.3 passed its editor, syntax, editor window, and viewer checks. [src/VALIDATION.txt](src/VALIDATION.txt) lists what they cover.
+v1.0.4 passed its editor, syntax, editor window, and viewer checks. [src/VALIDATION.txt](src/VALIDATION.txt) lists what they cover.
 
 ### Code map
 

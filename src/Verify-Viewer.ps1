@@ -1,6 +1,6 @@
 param(
     [switch]$Graphics,
-    # The name of one group of graphics checks, to run it alone: touchslides.
+    # The name of one group of graphics checks, to run it alone: touchslides or sensors.
     [string]$Only = '',
     [string]$AppDirectory = (Split-Path -Parent $PSScriptRoot),
     [string]$ToolsDirectory = "$env:LOCALAPPDATA\maidit-k\tools"

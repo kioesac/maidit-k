@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Builds maidit-k v1.0.3 from the supplied Majdata v4.3.1 assemblies.
+// Builds maidit-k v1.0.4 from the supplied Majdata v4.3.1 assemblies.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -9,7 +9,7 @@ using Mono.Cecil.Cil;
 
 internal static class PatchMajdata
 {
-    private const string Version = "1.0.3";
+    private const string Version = "1.0.4";
     private static ModuleDefinition Module;
     private static TypeDefinition Note;
 
@@ -153,7 +153,8 @@ internal static class PatchMajdata
             distance.Operand = Module.ImportReference(Method(previewType,notes ? "AwayNotes" : "Away"));
         }
         Instruction wave = draw.Body.Instructions.First(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "DrawLines");
-        InsertBefore(draw,wave,new[] {Instruction.Create(OpCodes.Call,Module.ImportReference(Method(previewType,"Thin")))});
+        wave.OpCode = OpCodes.Call;
+        wave.Operand = Module.ImportReference(Method(previewType,"DrawWave"));
         Instruction begin = draw.Body.Instructions[0];
         InsertBefore(draw,begin,new[] {
             Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Call,Module.ImportReference(Method(preview.Types.Single(t => t.Name == "MajdataEditorHooks"),"BarIsCurrent"))),
@@ -201,10 +202,11 @@ internal static class PatchMajdata
         TypeDefinition setting = Type("EditorSetting"), request = Type("EditRequestjson"), panel = Type("EditorSettingPanel");
         TypeDefinition options = preview.Types.Single(t => t.Name == "MajdataEditorOptions");
         FieldDefinition current = Field(Type("MainWindow"),"editorSetting");
-        FieldDefinition fills = Flag(setting,"videoFillsWindow"), only = Flag(setting,"videoOnlyWhenRecording");
+        FieldDefinition fills = Flag(setting,"videoFillsWindow"), only = Flag(setting,"videoOnlyWhenRecording"), sensors = Flag(setting,"showSensors");
         FieldDefinition outside = AddField(setting,"backgroundCoverOutside",Module.TypeSystem.Single);
         Flag(request,fills.Name);
         Flag(request,only.Name);
+        Flag(request,sensors.Name);
         AddField(request,outside.Name,outside.FieldType);
         // Set before the base constructor call, like the other defaults, so old settings files keep it.
         MethodDefinition constructor = setting.Methods.Single(m => m.IsConstructor);
@@ -217,6 +219,7 @@ internal static class PatchMajdata
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,fills),
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,outside),
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,only),
+            Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,sensors),
             Instruction.Create(OpCodes.Call,Module.ImportReference(Method(options,"Load"))) });
         MethodDefinition save = Method(panel,"Save_Button_Click");
         Instruction write = save.Body.Instructions.Single(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "SaveEditorSetting");
@@ -226,16 +229,42 @@ internal static class PatchMajdata
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldarg_0),
             Instruction.Create(OpCodes.Call,Module.ImportReference(Method(options,"VideoOnlyWhenRecording"))),Instruction.Create(OpCodes.Stfld,only),
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldarg_0),
+            Instruction.Create(OpCodes.Call,Module.ImportReference(Method(options,"ShowSensors"))),Instruction.Create(OpCodes.Stfld,sensors),
+            Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldarg_0),
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,outside),
             Instruction.Create(OpCodes.Call,Module.ImportReference(Method(options,"BackgroundCoverOutside"))),Instruction.Create(OpCodes.Stfld,outside) });
 
         MethodDefinition send = AllTypes().SelectMany(t => t.Methods).Single(m => m.Name == "<sendRequestRun>b__0");
         FieldReference body = (FieldReference)send.Body.Instructions.First(i => i.Operand is FieldReference && ((FieldReference)i.Operand).Name == "request").Operand;
         FieldReference window = (FieldReference)send.Body.Instructions.First(i => i.Operand is FieldReference && ((FieldReference)i.Operand).Name == "<>4__this").Operand;
-        BeforeReturns(send,() => new[] {fills,outside,only}.SelectMany(field => new[] {
+        BeforeReturns(send,() => new[] {fills,outside,only,sensors}.SelectMany(field => new[] {
             Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,body),
             Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,window),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,field),
             Instruction.Create(OpCodes.Stfld,Field(request,field.Name)) }).ToArray());
+    }
+
+    // Asks for the part to export instead of only telling where the video goes.
+    private static void PatchExport(ModuleDefinition preview)
+    {
+        TypeDefinition window = Type("MainWindow"), range = preview.Types.Single(t => t.Name == "MajdataExportRange"), request = Type("EditRequestjson");
+        MethodDefinition click = Method(window,"Menu_ExportRender_Click");
+        Instruction export = click.Body.Instructions[0];
+        BeforeReturns(click,() => new[] {Instruction.Create(OpCodes.Call,Module.ImportReference(Method(range,"Reset")))});
+        InsertBefore(click,export,new[] {
+            Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Call,Module.ImportReference(Method(range,"Ask"))),Instruction.Create(OpCodes.Brtrue,export),Instruction.Create(OpCodes.Ret) });
+        MethodDefinition play = Method(window,"TogglePlay");
+        Instruction told = play.Body.Instructions.Single(i => "AskRender".Equals(i.Operand)), next = told;
+        while (next.OpCode != OpCodes.Pop) next = next.Next;
+        for (; told != next; told = told.Next) { told.OpCode = OpCodes.Nop; told.Operand = null; }
+        next.OpCode = OpCodes.Nop;
+
+        MethodDefinition send = AllTypes().SelectMany(t => t.Methods).Single(m => m.Name == "<sendRequestRun>b__0");
+        FieldReference body = (FieldReference)send.Body.Instructions.First(i => i.Operand is FieldReference && ((FieldReference)i.Operand).Name == "request").Operand;
+        FieldDefinition end = AddField(request,"exportEnd",Module.TypeSystem.Single);
+        BeforeReturns(send,() => new[] {
+            Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,body),Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,body),
+            Instruction.Create(OpCodes.Ldfld,Field(request,"startTime")),Instruction.Create(OpCodes.Ldsfld,Module.ImportReference(Field(range,"From"))),Instruction.Create(OpCodes.Add),Instruction.Create(OpCodes.Stfld,Field(request,"startTime")),
+            Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,body),Instruction.Create(OpCodes.Ldsfld,Module.ImportReference(Field(range,"To"))),Instruction.Create(OpCodes.Stfld,end) });
     }
 
     private static void PatchTiming(ModuleDefinition preview)
@@ -487,6 +516,7 @@ internal static class PatchMajdata
         PatchWaveform(preview);
         PatchTouchSlides(preview,sound,slideHeadRead);
         PatchSettings(preview);
+        PatchExport(preview);
         PatchTiming(preview);
         PatchUpdates(preview);
         PatchHooks(preview);
@@ -579,7 +609,21 @@ internal static class PatchMajdata
                 Instruction.Create(OpCodes.Ldloc,data),Instruction.Create(OpCodes.Ldfld,outside),
                 Instruction.Create(OpCodes.Ldloc,data),Instruction.Create(OpCodes.Ldfld,fill),
                 Instruction.Create(OpCodes.Call,Hook(runtime,"Apply","ViewerBackground")) });
+        // A part of the song also needs the notes shortly before it. The last of the three is Record.
+        Instruction[] loads = handle.Body.Instructions.Where(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "LoadJson").ToArray();
+        if (loads.Length != 3) throw new InvalidOperationException("Unexpected viewer request handler.");
+        InsertBefore(handle,loads[2],new[] {Instruction.Create(OpCodes.Call,Hook(runtime,"LoadFrom","ViewerExport"))});
+        MethodDefinition record = Method(Type("ScreenRecorder"),"StartRecording"), stop = Method(record.DeclaringType,"StopRecording");
+        record.Body = new MethodBody(record);
+        stop.Body = new MethodBody(stop);
+        foreach (Instruction i in new[] {Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldarg_1),Instruction.Create(OpCodes.Call,Hook(runtime,"Begin","ViewerExport")),Instruction.Create(OpCodes.Ret)}) record.Body.Instructions.Add(i);
+        foreach (Instruction i in new[] {Instruction.Create(OpCodes.Call,Hook(runtime,"Stop","ViewerExport")),Instruction.Create(OpCodes.Ret)}) stop.Body.Instructions.Add(i);
         FieldDefinition waiting = Field(handle.DeclaringType,"request");
+        Instruction answer = handle.Body.Instructions.Last(i => i.OpCode == OpCodes.Stfld && ((FieldReference)i.Operand).Name == waiting.Name);
+        answer.Previous.OpCode = OpCodes.Ldflda;
+        answer.Previous.Operand = waiting;
+        answer.OpCode = OpCodes.Call;
+        answer.Operand = Hook(runtime,"Answer","ViewerScrub");
         Instruction ordinary = handle.Body.Instructions[0];
         InsertBefore(handle,ordinary,new[] {
             Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldflda,waiting),Instruction.Create(OpCodes.Call,Hook(runtime,"Handle","ViewerScrub")),

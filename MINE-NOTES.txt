@@ -1,4 +1,4 @@
-maidit-k v1.0.3 - MINE NOTES
+maidit-k v1.0.4 - MINE NOTES
 
 Start maidit-k.exe in this folder and use the normal chart editor.
 Add a lowercase m to a note to make it a mine.

@@ -284,10 +284,10 @@ public static class VerifyViewer
 
     private static IEnumerable<IEnumerator> BackgroundSteps()
     {
-        if (Only == "touchslides")
+        if (Only != "")
         {
             yield return Stopped();
-            foreach (IEnumerator step in TouchSlideSteps()) yield return step;
+            foreach (IEnumerator step in Only == "sensors" ? SensorSteps() : TouchSlideSteps()) yield return step;
             yield break;
         }
         const float video = 16f / 9, image = 0.75f;
@@ -350,6 +350,7 @@ public static class VerifyViewer
         yield return CheckVideoStart(false);
         foreach (IEnumerator step in ScrubSteps()) yield return step;
         foreach (IEnumerator step in TouchSlideSteps()) yield return step;
+        foreach (IEnumerator step in SensorSteps()) yield return step;
     }
 
     // The cover has to fade to black before the video shows, also when the intro runs late: load hitches delay it,
@@ -933,6 +934,154 @@ public static class VerifyViewer
         int[] counts = Counts();
         for (IEnumerator scrub = Scrub(Now()); scrub.MoveNext();) yield return null;
         Check(new[] {0,1,3,4}.All(i => Counts()[i] == counts[i]) && Counts().Skip(5).SequenceEqual(counts.Skip(5)),"A play from the middle counts like a play from the start: " + string.Join(" ",counts.Select(n => n.ToString()).ToArray()) + ", " + string.Join(" ",Counts().Select(n => n.ToString()).ToArray()));
+    }
+
+    private static IEnumerable<IEnumerator> SensorSteps()
+    {
+        CheckPresses();
+        yield return CheckStars("sensors");
+        yield return Stopped();
+        yield return CheckStars("touchslides");
+        yield return Stopped();
+        yield return CheckOverlay();
+        yield return Stopped();
+        yield return CheckSleep();
+        yield return Stopped();
+        yield return CheckEarlyStop();
+    }
+
+    private static string Named(IEnumerable<int> sensors) { return string.Join(" ",sensors.OrderBy(i => i).Select(i => MajdataSlidePath.Sensors[i]).ToArray()); }
+    private static IEnumerable<int> Held(float time) { return ViewerSensors.Held(time).Select((held,i) => held ? i : -1).Where(i => i >= 0); }
+
+    private static void CheckPresses()
+    {
+        ViewerSensors.Load(Path.Combine(Directory,"broken","chart.json"));
+        ViewerSensors.Load(Path.Combine(Directory,"presses","chart.json"));
+        // Shortly after the start of a group, later, and while its slide runs.
+        string[][] wanted = { new[] {"A1","",""}, new[] {"A2","A2",""}, new[] {"B3","",""}, new[] {"C","C",""}, new[] {"","",""}, new[] {"","",""}, new[] {"","",""}, new[] {"","",""}, new[] {"","",""}, new[] {"D3 E2","",""}, new[] {"A1","",""}, new[] {"","","C"} };
+        for (int i = 0; i < wanted.Length; i++)
+            for (int k = 0; k < 3; k++)
+                Check(Named(Held(2 + i + new[] {0.06f,0.2f,0.75f}[k])) == wanted[i][k],"Group " + i + " holds \"" + wanted[i][k] + "\", got \"" + Named(Held(2 + i + new[] {0.06f,0.2f,0.75f}[k])) + "\"");
+        Check(!Held(1.99f).Any() && !Held(100).Any(),"Nothing is held outside the chart");
+    }
+
+    // A slide holds the sensor that is closest to its star, in every picture of a play.
+    private static IEnumerator CheckStars(string song)
+    {
+        ViewerSensors.Load(Path.Combine(Directory,song,"chart.json"));
+        AudioTimeProvider clock = GameObject.Find("AudioTimeProvider").GetComponent<AudioTimeProvider>();
+        Loader = GameObject.Find("DataLoader").GetComponent<JsonDataLoader>();
+        Loader.LoadJson(File.ReadAllText(Path.Combine(Directory,song,"chart.json")),0);
+        Application.targetFrameRate = -1;
+        clock.SetStartTime(0,0,1,true);
+        typeof(AudioTimeProvider).GetField("startTime",BindingFlags.NonPublic|BindingFlags.Instance).SetValue(clock,Time.time);
+        int stars = 0;
+        HashSet<int> used = new HashSet<int>();
+        Vector2[] middles = MajdataSlidePath.Sensors.Select(sensor => { float[] at = MajdataSlidePath.Position(sensor); return new Vector2(at[0],at[1]); }).ToArray();
+        while (true)
+        {
+            yield return null;
+            if (Notes().Length == 0) break;
+            float now = clock.AudioTime;
+            HashSet<int> under = new HashSet<int>();
+            List<Vector2> places = new List<Vector2>();
+            foreach (NoteLongDrop slide in Notes().OfType<NoteLongDrop>().Where(n => n is SlideDrop || n is WifiDrop).Where(n => n.isActiveAndEnabled && now > n.time - 0.001f && now < n.time + n.LastFor && !MajdataMineRuntime.IsMine(n)))
+                foreach (GameObject star in slide is SlideDrop ? new[] { ((SlideDrop)slide).star_slide } : Private<GameObject[]>(slide,"star_slide"))
+                {
+                    places.Add(star.transform.position);
+                    under.Add(MajdataSlidePath.Closest(star.transform.position.x,star.transform.position.y));
+                }
+            stars += under.Count;
+            used.UnionWith(under);
+            // Where sensors meet, two are almost equally close.
+            Func<Vector2,int,bool> close = (star,sensor) => (star - middles[sensor]).magnitude < middles.Min(middle => (star - middle).magnitude) + 0.05f;
+            int[] near = Held(now - 0.01f).Union(Held(now)).Union(Held(now + 0.01f)).ToArray(), sure = Held(now - 0.01f).Intersect(Held(now)).Intersect(Held(now + 0.01f)).ToArray();
+            Check(places.All(star => near.Any(sensor => close(star,sensor))),song + " at " + now + ": stars are over " + Named(under) + ", held are " + Named(near));
+            // Taps and touches at the start of the group hold theirs for a moment.
+            if (now % 1 > 0.55f && now % 1 < 0.95f) Check(sure.All(sensor => places.Any(star => close(star,sensor))),song + " at " + now + ": held are " + Named(sure) + ", stars are over " + Named(under));
+            if (now > 200) throw new Exception(song + " does not end, left: " + Notes()[0].name);
+        }
+        Check(stars > 400 && used.Count > 20,song + " has stars in " + stars + " places over " + used.Count + " sensors");
+        Time.captureFramerate = 0;
+        Application.targetFrameRate = 120;
+    }
+
+    private static IEnumerator CheckOverlay()
+    {
+        Song = "sensors";
+        List<Color32[]> pictures = new List<Color32[]>();
+        foreach (string settings in new[] {"",",\"showSensors\":true",",\"showSensors\":false"})
+            foreach (float time in new[] {2.05f,2.75f,38.8f})
+            {
+                for (IEnumerator scrub = Scrub(time,null,",\"backgroundCover\":0.4" + settings); scrub.MoveNext();) yield return null;
+                Freeze();
+                yield return null;
+                Window = new RenderTexture(720,720,24);
+                yield return null;
+                pictures.Add(Render(720,720,"sensors-" + pictures.Count));
+                ViewerSensors overlay = UnityEngine.Object.FindObjectOfType<ViewerSensors>();
+                Check(overlay != null == settings.Contains("true"),"The sensors show only when they are on");
+                if (overlay == null) continue;
+                bool[] lit = overlay.GetComponentsInChildren<MeshRenderer>().Skip(1).Select(sensor => sensor.enabled).ToArray();
+                Check(lit.SequenceEqual(ViewerSensors.Held(time)) && lit.Any(on => on),"The held sensors are lit at " + time);
+            }
+        for (int i = 0; i < 3; i++)
+        {
+            int again = i;
+            Check(pictures[i].Where((pixel,p) => Mathf.Abs(pixel.r - pictures[again + 3][p].r) > 8).Count() > 5000,"The sensors can be seen");
+            Check(pictures[i].Where((pixel,p) => Mathf.Abs(pixel.r - pictures[again + 6][p].r) + Mathf.Abs(pixel.b - pictures[again + 6][p].b) > 60).Count() < 50,"Without the sensors the picture is as before");
+        }
+    }
+
+    // Stop right after Play arrives while the notes load.
+    private static IEnumerator CheckEarlyStop()
+    {
+        for (int i = 0; i < 5; i++)
+        {
+            GameObject before = GameObject.Find("Background");
+            string play = "{\"control\":0,\"jsonPath\":\"" + Path.Combine(Directory,"sensors","chart.json").Replace('\\','/') + "\",\"startAt\":" + DateTime.Now.Ticks + ",\"startTime\":0,\"audioSpeed\":1,\"noteSpeed\":7,\"touchSpeed\":7}";
+            Task both = Task.Run(() => { new WebClient().UploadString("http://localhost:8013/",play); new WebClient().UploadString("http://localhost:8013/","{\"control\":1}"); });
+            while (!both.IsCompleted) yield return null;
+            for (int k = 0; k < 20; k++) yield return null;
+            Check(before == null && !GameObject.Find("AudioTimeProvider").GetComponent<AudioTimeProvider>().isStart,"Stop right after Play stops");
+        }
+    }
+
+    // Notes that are not due yet are switched off in a play. Every picture must still be complete.
+    private static IEnumerator CheckSleep()
+    {
+        Song = "scrub";
+        Smooth = true;
+        int sync = QualitySettings.vSyncCount;
+        foreach (float from in new[] {0f,11f,30f})
+        {
+            for (IEnumerator play = Play("0",Song,",\"startTime\":" + from); play.MoveNext();) yield return null;
+            int sleeping = GameObject.Find("Notes").transform.Cast<Transform>().Count(note => !note.gameObject.activeSelf && note.GetComponent<SlideDrop>() == null && note.GetComponent<WifiDrop>() == null && note.GetComponent<NoteDrop>() != null);
+            Check(sleeping > (from > 20 ? 5 : 20),"Notes that are not due sleep after a start at " + from + ": " + sleeping);
+            foreach (float wait in new[] {1.3f,2.2f,1.1f})
+            {
+                for (float until = Now() + wait; Now() < until;) yield return null;
+                Check(UnityEngine.Rendering.OnDemandRendering.renderFrameInterval == 1 && QualitySettings.vSyncCount == sync,"A play draws every picture");
+                for (IEnumerator pause = Send("3"); pause.MoveNext();) yield return null;
+                Freeze();
+                yield return null;
+                List<Shape> played = Shapes();
+                float time = Now();
+                for (float until = Time.realtimeSinceStartup + 1.5f; Time.realtimeSinceStartup < until;) yield return null;
+                Check(UnityEngine.Rendering.OnDemandRendering.renderFrameInterval == 10 && QualitySettings.vSyncCount == 0,"A paused play rests");
+                if (wait != 1.1f)
+                {
+                    for (IEnumerator resume = Send("4",",\"startTime\":" + time.ToString("R",System.Globalization.CultureInfo.InvariantCulture)); resume.MoveNext();) yield return null;
+                    foreach (Animator animator in GameObject.Find("Notes").GetComponentsInChildren<Animator>()) animator.speed = 1;
+                    continue;
+                }
+                for (IEnumerator scrub = Scrub(time); scrub.MoveNext();) yield return null;
+                Check(UnityEngine.Rendering.OnDemandRendering.renderFrameInterval == 1 && QualitySettings.vSyncCount == sync,"Scrolling wakes the viewer");
+                Freeze();
+                yield return null;
+                Compare(played,Shapes(),"A play from " + from + " to " + time);
+            }
+        }
     }
 
     private static IEnumerator CheckVideoSetting()

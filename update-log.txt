@@ -1,5 +1,32 @@
 maidit-k - update log
 
+v1.0.4 - Faster Playing, Faster Export & Sensors
+
+New
+  - "Show sensors" setting. The viewer draws the touch sensors behind the
+    notes and lights up the ones a player has to touch. A tap, hold, or
+    touch lights its own sensor, and a slide lights every sensor on its
+    way. Mines light nothing. This works while you play, scroll, and
+    export. This is off by default.
+  - Start and end time for the video export. Export Video asks for them,
+    like 1:05.5. Leave both empty to export the whole song.
+
+Changed
+  - Playing needs less of your processor, because notes that are not due
+    yet are switched off.
+  - The viewer rests while nothing moves.
+  - The waveform bar draws faster, which makes playing and typing
+    lighter.
+  - Exporting a video is faster, on every PC. The video files are a
+    little larger.
+  - After an export, the video is selected in the chart folder you
+    already have open. A new window opens only when there is none.
+
+Fixed
+  - The first second of an exported video no longer stands still.
+  - Stop works right after Play or Export Video. Before, the viewer
+    sometimes missed it and went on.
+
 v1.0.3 - Touch Slides & Smoother Scrolling
 
 New

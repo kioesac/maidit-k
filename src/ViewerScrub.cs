@@ -12,7 +12,7 @@ using UnityEngine.UI;
 
 public static class ViewerScrub
 {
-    private const int Control = 6, Pause = 3, Start = 0;
+    private const int Control = 6, Pause = 3, Start = 0, OpStart = 2, Record = 5;
     // Seconds in which the picture glides to a new position, and the longest way it glides.
     private const float GlideTime = 0.1f, GlideWay = 3;
 
@@ -30,6 +30,8 @@ public static class ViewerScrub
         public float backgroundCoverOutside;
         public bool videoFillsWindow;
         public bool videoOnlyWhenRecording;
+        public bool showSensors;
+        public float exportEnd;
     }
 
     private sealed class Point
@@ -51,6 +53,7 @@ public static class ViewerScrub
 
     private const int Tap = 0, Hold = 1, Slide = 2, Touch = 3, Break = 4;
 
+    private static string Handled;
     private static Request Wanted;
     private static bool Active;
     private static float Shown;
@@ -67,17 +70,21 @@ public static class ViewerScrub
         string request = System.Threading.Volatile.Read(ref waiting);
         if (request == "")
         {
-            if (Active && Left > 0) Draw();
+            bool glides = Active && Left > 0;
+            ViewerIdle.Update(glides);
+            if (glides) Draw();
             return true;
         }
+        Handled = request;
         Request wanted = JsonConvert.DeserializeObject<Request>(request);
+        ViewerIdle.Requested(wanted.control);
         ViewerBackground.SkipVideo(wanted.videoOnlyWhenRecording && (wanted.control == Start || wanted.control == Control));
         if (wanted.control == Control)
         {
             // The scene is not there yet while the viewer starts, so let the request wait.
             if (GameObject.Find("AudioTimeProvider") == null) return true;
-            bool glides = Active && wanted.jsonPath == Wanted.jsonPath && wanted.startTime != Shown && Mathf.Abs(wanted.startTime - Shown) <= GlideWay;
-            Left = glides ? GlideTime : 0;
+            bool near = Active && wanted.jsonPath == Wanted.jsonPath && wanted.startTime != Shown && Mathf.Abs(wanted.startTime - Shown) <= GlideWay;
+            Left = near ? GlideTime : 0;
             Wanted = wanted;
             // Answer first, then draw.
             waiting = "";
@@ -91,8 +98,13 @@ public static class ViewerScrub
             Clear(Find<JsonDataLoader>("DataLoader"));
             ViewerBackground.EndScrub();
         }
+        if (wanted.control == Record) ViewerExport.Range(wanted.startTime, wanted.exportEnd);
+        if (wanted.control == Start || wanted.control == OpStart || wanted.control == Record) ViewerSensors.Show(wanted.showSensors, wanted.jsonPath);
         return false;
     }
+
+    // The app's handler answers a play before it loads the notes. A stop that arrives meanwhile has to stay.
+    public static void Answer(ref string waiting) { System.Threading.Interlocked.CompareExchange(ref waiting, "", Handled); }
 
     private static void Draw()
     {
@@ -103,6 +115,7 @@ public static class ViewerScrub
         Shown = Left > Time.unscaledDeltaTime ? Mathf.Lerp(Shown, Wanted.startTime, Time.unscaledDeltaTime / Left) : Wanted.startTime;
         Left -= Time.unscaledDeltaTime;
         Load(Wanted.jsonPath);
+        ViewerSensors.Show(Wanted.showSensors, Wanted.jsonPath);
         if (!Active) EndPlay();
         JsonDataLoader loader = Find<JsonDataLoader>("DataLoader");
         ObjectCounter counter = Find<ObjectCounter>("ObjectCounter");
@@ -184,15 +197,17 @@ public static class ViewerScrub
     {
         float speed = loader.noteSpeed * point.HSpeed, touchSpeed = loader.touchSpeed * point.HSpeed, first = float.MaxValue;
         if (point.HasTap || point.HasLong)
-            // Backward taps come from outside the circle. Backward slides and the glow of backward holds are visible
-            // all the time, as are notes that stand still.
-            first = speed > 0 ? point.Time - 6.1f / speed : speed == 0 || point.HasLong ? float.MinValue : point.Time + 8 / speed;
+            // Backward taps come from outside the circle.
+            first = speed < 0 && !point.HasLong ? point.Time + 8 / speed : TapAppears(point.Time, speed);
         // Backward touches never show.
         if (point.HasTouch && touchSpeed >= 0) first = Mathf.Min(first, point.Time - TouchDuration(touchSpeed));
         return first;
     }
 
-    private static float TouchDuration(float speed)
+    // Backward slides and the glow of backward holds are visible all the time, as are notes that stand still.
+    public static float TapAppears(float time, float speed) { return speed > 0 ? time - 6.1f / speed : float.MinValue; }
+
+    public static float TouchDuration(float speed)
     {
         return 3.209385682f * Mathf.Pow(speed, -0.9549621752f);
     }
