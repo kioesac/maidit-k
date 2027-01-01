@@ -228,7 +228,7 @@ public static class MajdataEditorHooks
                 { "smoothSlideAnime", Get(setting, "SmoothSlideAnime") }, { "comboStatusType", Get(setting, "comboStatusType") },
                 { "backgroundCover", Get(setting, "backgroundCover") }, { "backgroundCoverOutside", Get(setting, "backgroundCoverOutside") },
                 { "videoFillsWindow", Get(setting, "videoFillsWindow") }, { "videoOnlyWhenRecording", Get(setting, "videoOnlyWhenRecording") },
-                { "showSensors", Get(setting, "showSensors") }, { "avoidMines", Get(setting, "avoidMines") },
+                { "showSensors", Get(setting, "showSensors") }, { "lightSensors", Get(setting, "lightSensors") }, { "avoidMines", Get(setting, "avoidMines") }, { "smallFirework", Get(setting, "smallFirework") },
                 { "greenOutside", Get(setting, "greenOutside") } }));
             // The next start must first clear the viewer, exactly as it does after playing.
             SetState(editor, Playing);

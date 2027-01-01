@@ -1,66 +1,121 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The firework of a touch: a small burst of rays, drawn from the time since the hit, so it looks the same in a play and an export.
-// Majdata had one firework that filled the screen and moved to the last note, so two at once showed only one.
+// The firework of a touch: the big one of ViewerHanabi.cs, or a small burst. Both are drawn from the time since the hit, so they look
+// the same in a play and an export. Majdata had one firework that moved to the last note, so two at once showed only one.
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
+using UnityEngine.UI;
 
-public sealed class ViewerFirework : MonoBehaviour
+public sealed partial class ViewerFirework : MonoBehaviour
 {
     private struct Show
     {
         public float At;
         public Vector2 Place;
+        // From a mine that the player avoids.
+        public bool Avoided;
     }
 
     // Seconds until the last star is gone.
-    private const float Length = 0.9f;
-    // The shape is described in pixels of a 720p picture. A firework without another one at the same time is bigger.
-    private const float Pixel = 10.8f / 720, Alone = 1.5f, Reach = 118;
+    private const float BigLength = 1.1f, SmallLength = 0.9f;
+    // Fireworks that start within this many seconds share a moment. A touch starts its own 0.05 seconds late, a touch hold does not.
+    private const float Together = 0.1f;
+    // The small firework is described in pixels of a 720p picture, and is bigger when it is the only one of its moment.
+    private const float Pixel = 10.8f / 720, Hundredth = 10.8f / 100, Shared = 1.35f, Alone = 2, Reach = 118;
+    // Lets what is behind a firework through, so the notes stay brighter than it.
+    private const float Strength = 0.7f;
+    // The picture that cuts the circle out is a bit wider than the circle, so its border counts as outside everywhere.
+    private const int Cut = 1120;
 
     private static readonly Color Cream = new Color(1, 0.95f, 0.79f);
     private static readonly Color[] Colors = { new Color(1, 0.37f, 0.66f), new Color(1, 0.65f, 0.24f), new Color(1, 0.88f, 0.29f), new Color(0.49f, 0.91f, 0.42f), new Color(0.33f, 0.78f, 1) };
 
     private static ViewerFirework Current;
+    private static bool Small;
+    private static Texture2D Hole;
     private static readonly List<Show> Shows = new List<Show>();
 
     private readonly List<Vector3> points = new List<Vector3>();
     private readonly List<Color> colors = new List<Color>();
+    private readonly List<Vector2> spots = new List<Vector2>();
     private readonly List<int> triangles = new List<int>();
     private AudioTimeProvider clock;
-    private MeshRenderer picture;
+    // The notes are in front of the first picture. The second one shows only outside the circle, in front of what covers the first one there.
+    private MeshRenderer picture, outside;
+    private Material big, plain;
     private Mesh mesh;
     private Vector2 center;
     private float scale, smooth;
 
     // Called before the notes of a request are loaded.
-    public static void Prepare()
+    public static void Prepare(bool small)
     {
-        Shows.Clear();
+        Small = small;
         // Stop reloads the scene, which removes the picture.
         if (Current == null) Current = new GameObject("Fireworks").AddComponent<ViewerFirework>();
     }
 
-    // The fireworks are known before they start, so none of them has to change its size.
-    public static void Add(float at, float[] place) { Shows.Add(new Show { At = at, Place = new Vector2(place[0], place[1]) }); }
+    public static void Clear() { Shows.Clear(); }
+
+    // The chart gives all of its fireworks, so a play, a scrolled picture, and an export show the same ones, and none has to change its size.
+    public static void Add(float at, float[] place, bool avoided) { Shows.Add(new Show { At = at, Place = new Vector2(place[0], place[1]), Avoided = avoided }); }
+
+    private static bool Counts(Show show) { return !show.Avoided || !ViewerAutoplay.Avoids; }
+
+    private static bool Shown(Show show, float time) { return time >= show.At && time < show.At + (Small ? SmallLength : BigLength) && Counts(show); }
 
     // How big this firework is, or 0 when nothing of it shows at this time.
     private static float Size(Show show, float time)
     {
-        if (time < show.At || time >= show.At + Length) return 0;
-        return Shows.Count(other => Mathf.Abs(other.At - show.At) < Length) > 1 ? 1 : Alone;
+        if (!Shown(show, time)) return 0;
+        // A new big firework takes the place of those before it.
+        if (!Small) return Shows.Any(other => Shown(other, time) && other.At > show.At + Together) ? 0 : Hundredth;
+        return Pixel * (Shows.Count(other => Counts(other) && Mathf.Abs(other.At - show.At) < Together) > 1 ? Shared : Alone);
     }
 
     private void Awake()
     {
         clock = GameObject.Find("AudioTimeProvider").GetComponent<AudioTimeProvider>();
-        mesh = new Mesh();
+        mesh = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
         mesh.MarkDynamic();
-        gameObject.AddComponent<MeshFilter>().mesh = mesh;
-        picture = gameObject.AddComponent<MeshRenderer>();
-        picture.sharedMaterial = GameObject.Find("BackgroundCover").GetComponent<SpriteRenderer>().sharedMaterial;
+        picture = NewPicture(gameObject);
+        plain = GameObject.Find("BackgroundCover").GetComponent<SpriteRenderer>().sharedMaterial;
+        if (Parts == null) Parts = NewParts();
+        big = new Material(plain) { mainTexture = Parts };
+        // In front of the background and the sensors, and right behind the combo. The ring, the slides, and the notes are in front of both.
+        Canvas combo = GameObject.Find("CanvasCombo").GetComponent<Canvas>();
+        picture.sortingLayerID = combo.sortingLayerID;
+        picture.sortingOrder = combo.sortingOrder - 1;
+        GameObject part = new GameObject("FireworksOutside");
+        part.transform.SetParent(transform);
+        outside = NewPicture(part);
+        if (Hole == null) Hole = NewHole();
+        // The shader of the texts takes only the shape from a picture, and the color from the points.
+        outside.material = new Material(GameObject.Find("CanvasInfo").GetComponentInChildren<Text>().font.material.shader) { mainTexture = Hole };
         // In front of everything that covers the outside of the circle, and behind the texts there.
-        picture.sortingLayerID = GameObject.Find("1080Circle_Rev").GetComponent<SpriteRenderer>().sortingLayerID;
+        outside.sortingLayerID = GameObject.Find("1080Circle_Rev").GetComponent<SpriteRenderer>().sortingLayerID;
+        outside.sortingOrder = 1;
+    }
+
+    private MeshRenderer NewPicture(GameObject part)
+    {
+        part.AddComponent<MeshFilter>().sharedMesh = mesh;
+        return part.AddComponent<MeshRenderer>();
+    }
+
+    private static Texture2D NewHole()
+    {
+        byte[] shape = new byte[Cut * Cut];
+        for (int y = 0, i = 0; y < Cut; y++)
+            for (int x = 0; x < Cut; x++, i++)
+            {
+                float dx = x - (Cut - 1) / 2f, dy = y - (Cut - 1) / 2f;
+                shape[i] = (byte)(Mathf.Clamp01(Mathf.Sqrt(dx * dx + dy * dy) - 539.5f) * 255 + 0.5f);
+            }
+        Texture2D hole = new Texture2D(Cut, Cut, TextureFormat.Alpha8, false) { wrapMode = TextureWrapMode.Clamp };
+        hole.LoadRawTextureData(shape);
+        hole.Apply(false, true);
+        return hole;
     }
 
     // After the clock has set the time of this picture.
@@ -68,23 +123,27 @@ public sealed class ViewerFirework : MonoBehaviour
     {
         points.Clear();
         colors.Clear();
+        spots.Clear();
         triangles.Clear();
         foreach (Show show in Shows)
         {
-            scale = Size(show, clock.AudioTime) * Pixel;
+            scale = Size(show, clock.AudioTime);
             if (scale == 0) continue;
             center = show.Place;
             // Half a pixel of this picture on both sides of an edge.
             smooth = 5.4f / Camera.main.pixelHeight / scale;
-            Draw(clock.AudioTime - show.At);
+            if (Small) DrawSmall(clock.AudioTime - show.At);
+            else DrawBig(clock.AudioTime - show.At);
         }
         picture.enabled = points.Count > 0;
-        // Green rays would become holes together with a green outside, so then the outside covers them.
-        picture.sortingOrder = ViewerBackground.IsGreen() ? -1 : 1;
+        picture.sharedMaterial = Small ? plain : big;
+        // Green rays would become holes together with a green outside. The big firework stays inside the circle.
+        outside.enabled = picture.enabled && Small && !ViewerBackground.IsGreen();
         if (!picture.enabled) return;
         mesh.Clear();
         mesh.SetVertices(points);
         mesh.SetColors(colors);
+        mesh.SetUVs(0, spots);
         mesh.SetTriangles(triangles, 0);
     }
 
@@ -92,7 +151,7 @@ public sealed class ViewerFirework : MonoBehaviour
 
     private static Vector2 Turn(float part) { return new Vector2(Mathf.Sin(part * 2 * Mathf.PI), Mathf.Cos(part * 2 * Mathf.PI)); }
 
-    private void Draw(float time)
+    private void DrawSmall(float time)
     {
         float glow = Mathf.Clamp01(time / 0.03f) * (1 - Mathf.Clamp01((time - 0.05f) / 0.3f));
         if (glow > 0) Disc(Vector2.zero, 32, 1, new[] { 0, 0.28f * Reach, 0.62f * Reach },
@@ -134,8 +193,15 @@ public sealed class ViewerFirework : MonoBehaviour
 
     private void Point(Vector2 at, Color color)
     {
-        points.Add(center + at * scale);
-        colors.Add(color);
+        if (!Small)
+        {
+            Point(at, color, Full.center);
+            return;
+        }
+        Vector2 place = center + at * scale;
+        points.Add(place);
+        spots.Add(place * 100 / Cut + Vector2.one / 2);
+        colors.Add(Fade(color, color.a * Strength));
     }
 
     // Rings of color around a point. Every second corner can be nearer to the middle, which makes a star.
@@ -167,5 +233,16 @@ public sealed class ViewerFirework : MonoBehaviour
     }
 
     // Two triangles between two points and the two that come a number of points later.
-    private void Square(int a, int b, int later) { triangles.AddRange(new[] { a, b, a + later, b, b + later, a + later }); }
+    private void Square(int a, int b, int later)
+    {
+        Triangle(a, b, a + later);
+        Triangle(b, b + later, a + later);
+    }
+
+    private void Triangle(int a, int b, int c)
+    {
+        triangles.Add(a);
+        triangles.Add(b);
+        triangles.Add(c);
+    }
 }

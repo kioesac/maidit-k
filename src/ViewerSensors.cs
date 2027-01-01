@@ -1,18 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The picture of the touch sensors behind the notes. The ones the player touches light up.
+// The picture of the touch sensors behind the notes. The ones the player touches can light up.
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 
 public sealed class ViewerSensors : MonoBehaviour
 {
+    // Seconds until the light is gone after the player lets go.
+    private const float Fade = 0.3f;
+
     private static ViewerSensors Current;
+    private static bool Lights;
     private AudioTimeProvider clock;
     private MeshRenderer[] lit;
+    private MaterialPropertyBlock shade;
 
     // Called by every request that brings settings.
-    public static void Show(bool show)
+    public static void Show(bool show, bool lights)
     {
+        Lights = lights;
         // Stop reloads the scene, which removes the picture.
         if (show && Current == null) Current = new GameObject("Sensors").AddComponent<ViewerSensors>();
         if (Current != null) Current.gameObject.SetActive(show);
@@ -24,14 +30,24 @@ public sealed class ViewerSensors : MonoBehaviour
         Vector2[][] shapes = MajdataSlidePath.Sensors.Select(Shape).ToArray();
         // One pixel at 720p is 0.015.
         Draw(shapes, 0, new Color(1, 1, 1, 0.04f), new Color(1, 1, 1, 0.32f), 0.024f);
-        lit = shapes.Select(shape => Draw(new[] { shape }, 1, new Color(0.35f, 0.92f, 1, 0.47f), new Color(0.84f, 0.98f, 1, 0.95f), 0.045f, new Color(0.45f, 0.9f, 1, 0.32f))).ToArray();
+        lit = shapes.Select(shape => Draw(new[] { shape }, 1, new Color(0.35f, 0.92f, 1, 0.26f), new Color(0.84f, 0.98f, 1, 0.55f), 0.045f, new Color(0.45f, 0.9f, 1, 0.17f))).ToArray();
+        shade = new MaterialPropertyBlock();
     }
 
     // After the clock and the scrolling have set the time of this picture.
     private void LateUpdate()
     {
-        bool[] held = ViewerAutoplay.Plan.Held(clock.AudioTime, ViewerAutoplay.Avoids);
-        for (int i = 0; i < lit.Length; i++) lit[i].enabled = held[i];
+        // From the time alone, so a play, a scrolled picture, and an export look the same.
+        float[] light = new float[lit.Length];
+        foreach (MajdataAutoplay.Press press in ViewerAutoplay.Plan.Presses)
+            if (Lights && clock.AudioTime >= press.From)
+                light[press.Sensor] = Mathf.Max(light[press.Sensor], 1 - Mathf.Clamp01((clock.AudioTime - (float)(ViewerAutoplay.Avoids ? press.Left : press.To)) / Fade));
+        for (int i = 0; i < lit.Length; i++)
+        {
+            lit[i].enabled = light[i] > 0;
+            shade.SetColor("_Color", new Color(1, 1, 1, light[i]));
+            lit[i].SetPropertyBlock(shade);
+        }
     }
 
     private MeshRenderer Draw(Vector2[][] shapes, int above, Color fill, Color line, float width, Color glow = default(Color))
@@ -51,7 +67,7 @@ public sealed class ViewerSensors : MonoBehaviour
                 triangles.AddRange(new[] { first, first + 1 + i, first + 1 + (i + 1) % count });
             }
             // Four lines around the shape. The outer two are clear, which smooths the edges.
-            const float Smooth = 0.012f, GlowWidth = 1.1f;
+            const float Smooth = 0.012f, GlowWidth = 0.75f;
             const int GlowSteps = 10;
             List<float> offsets = new List<float> { -width / 2 - Smooth, -width / 2 + Smooth, width / 2 - Smooth, width / 2 + Smooth };
             Color clear = new Color(line.r, line.g, line.b, 0);

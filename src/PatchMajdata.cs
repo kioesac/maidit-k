@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Builds maidit-k v1.0.6 from the supplied Majdata v4.3.1 assemblies.
+// Builds maidit-k v1.0.7 from the supplied Majdata v4.3.1 assemblies.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -9,7 +9,7 @@ using Mono.Cecil.Cil;
 
 internal static class PatchMajdata
 {
-    private const string Version = "1.0.6";
+    private const string Version = "1.0.7";
     private static ModuleDefinition Module;
     private static TypeDefinition Note;
 
@@ -215,14 +215,16 @@ internal static class PatchMajdata
         TypeDefinition setting = Type("EditorSetting"), request = Type("EditRequestjson"), panel = Type("EditorSettingPanel");
         TypeDefinition options = preview.Types.Single(t => t.Name == "MajdataEditorOptions");
         FieldDefinition current = Field(Type("MainWindow"),"editorSetting");
-        FieldDefinition fills = Flag(setting,"videoFillsWindow"), only = Flag(setting,"videoOnlyWhenRecording"), sensors = Flag(setting,"showSensors"), mines = Flag(setting,"avoidMines"), green = Flag(setting,"greenOutside");
+        FieldDefinition fills = Flag(setting,"videoFillsWindow"), only = Flag(setting,"videoOnlyWhenRecording"), sensors = Flag(setting,"showSensors"), light = Flag(setting,"lightSensors"), mines = Flag(setting,"avoidMines"), small = Flag(setting,"smallFirework"), green = Flag(setting,"greenOutside");
         FieldDefinition outside = AddField(setting,"backgroundCoverOutside",Module.TypeSystem.Single);
         // The export window keeps its last choice in these two.
         FieldDefinition height = AddField(setting,"exportHeight",Module.TypeSystem.Int32), rate = AddField(setting,"exportRate",Module.TypeSystem.Int32);
         Flag(request,fills.Name);
         Flag(request,only.Name);
         Flag(request,sensors.Name);
+        Flag(request,light.Name);
         Flag(request,mines.Name);
+        Flag(request,small.Name);
         Flag(request,green.Name);
         foreach (FieldDefinition field in new[] {outside,height,rate}) AddField(request,field.Name,field.FieldType);
         // Set before the base constructor call, like the other defaults, so old settings files keep it.
@@ -230,6 +232,7 @@ internal static class PatchMajdata
         InsertBefore(constructor,constructor.Body.Instructions[0],new[] {
             Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldc_R4,0.6f),Instruction.Create(OpCodes.Stfld,outside),
             Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldc_I4,60),Instruction.Create(OpCodes.Stfld,rate),
+            Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldc_I4_1),Instruction.Create(OpCodes.Stfld,light),
             Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldc_I4_1),Instruction.Create(OpCodes.Stfld,mines) });
 
         MethodDefinition load = Method(panel,"Window_Loaded");
@@ -240,7 +243,9 @@ internal static class PatchMajdata
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,green),
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,only),
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,sensors),
+            Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,light),
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,mines),
+            Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,small),
             Instruction.Create(OpCodes.Call,Module.ImportReference(Method(options,"Load"))) });
         MethodDefinition save = Method(panel,"Save_Button_Click");
         Instruction write = save.Body.Instructions.Single(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "SaveEditorSetting");
@@ -254,7 +259,11 @@ internal static class PatchMajdata
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldarg_0),
             Instruction.Create(OpCodes.Call,Module.ImportReference(Method(options,"ShowSensors"))),Instruction.Create(OpCodes.Stfld,sensors),
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldarg_0),
+            Instruction.Create(OpCodes.Call,Module.ImportReference(Method(options,"LightSensors"))),Instruction.Create(OpCodes.Stfld,light),
+            Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldarg_0),
             Instruction.Create(OpCodes.Call,Module.ImportReference(Method(options,"AvoidMines"))),Instruction.Create(OpCodes.Stfld,mines),
+            Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldarg_0),
+            Instruction.Create(OpCodes.Call,Module.ImportReference(Method(options,"SmallFirework"))),Instruction.Create(OpCodes.Stfld,small),
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldarg_0),
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,outside),
             Instruction.Create(OpCodes.Call,Module.ImportReference(Method(options,"BackgroundCoverOutside"))),Instruction.Create(OpCodes.Stfld,outside) });
@@ -262,7 +271,7 @@ internal static class PatchMajdata
         MethodDefinition send = AllTypes().SelectMany(t => t.Methods).Single(m => m.Name == "<sendRequestRun>b__0");
         FieldReference body = (FieldReference)send.Body.Instructions.First(i => i.Operand is FieldReference && ((FieldReference)i.Operand).Name == "request").Operand;
         FieldReference window = (FieldReference)send.Body.Instructions.First(i => i.Operand is FieldReference && ((FieldReference)i.Operand).Name == "<>4__this").Operand;
-        BeforeReturns(send,() => new[] {fills,outside,green,only,sensors,mines,height,rate}.SelectMany(field => new[] {
+        BeforeReturns(send,() => new[] {fills,outside,green,only,sensors,light,mines,small,height,rate}.SelectMany(field => new[] {
             Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,body),
             Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,window),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,field),
             Instruction.Create(OpCodes.Stfld,Field(request,field.Name)) }).ToArray());
@@ -696,11 +705,34 @@ internal static class PatchMajdata
         BeforeReturns(Method(Type("TouchDrop"),"Update"),() => new[] {Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Call,Hook(runtime,"AfterUpdate","ViewerTouchSlide"))});
         foreach (string name in new[] {"HoldDrop","TouchHoldDrop","SlideDrop","WifiDrop"})
             BeforeReturns(Method(Type(name),"Update"),() => new[] {Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Call,Hook(runtime,"AfterUpdate"))});
+        MethodDefinition cancels = Method(Type("MultTouchHandler"),"cancelTouch");
+        Instruction removes = cancels.Body.Instructions[0];
+        InsertBefore(cancels,removes,new[] {Instruction.Create(OpCodes.Ldarg_1),Instruction.Create(OpCodes.Call,Hook(runtime,"IsRegistered")),Instruction.Create(OpCodes.Brtrue,removes),Instruction.Create(OpCodes.Ret)});
         TypeDefinition counter = Type("ObjectCounter");
         MethodDefinition numbers = Method(counter,"UpdateMainOutput"), list = Method(counter,"UpdateSideOutput");
         InsertBefore(numbers,numbers.Body.Instructions.First(i => i.OpCode == OpCodes.Stloc_0),new[] {Instruction.Create(OpCodes.Call,Hook(runtime,"Combo","ViewerAutoplay"))});
         InsertBefore(list,list.Body.Instructions.First(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "set_text"),new[] {
             Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Call,Hook(runtime,"Table","ViewerAutoplay")) });
+        // Notes end with the effect of a touch. The texts next to the buttons stay.
+        foreach (Instruction call in Method(Type("NoteEffectManager"),"PlayEffect").Body.Instructions.Where(i => i.OpCode == OpCodes.Callvirt).ToArray())
+        {
+            MethodDefinition effect = Method(Type("NoteEffectManager"),"PlayEffect");
+            if (((MethodReference)call.Operand).Name == "SetActive")
+            {
+                call.OpCode = OpCodes.Call;
+                call.Operand = Hook(runtime,"PlayButtonEffect");
+            }
+            else if (effect.Body.Instructions.TakeWhile(i => i != call).Last(i => i.OpCode == OpCodes.Ldfld).Operand.ToString().EndsWith("::tapAnimators"))
+            {
+                call.OpCode = OpCodes.Pop;
+                call.Operand = null;
+                InsertBefore(effect,call.Next,new[] {Instruction.Create(OpCodes.Pop)});
+            }
+        }
+        // ALL PERFECT stopped the recording when it was over. An export has its own end, and a stop cancels it.
+        Instruction stops = Method(Type("DestroySelf"),"Update").Body.Instructions.Single(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "StopRecording");
+        stops.OpCode = OpCodes.Pop;
+        stops.Operand = null;
         MethodDefinition perfect = Method(Type("PlayAllPerfect"),"Update");
         Instruction shows = perfect.Body.Instructions.Last(i => i.OpCode == OpCodes.Brfalse || i.OpCode == OpCodes.Brfalse_S);
         InsertBefore(perfect,shows.Next,new[] {Instruction.Create(OpCodes.Call,Hook(runtime,"AnyMiss","ViewerAutoplay")),Instruction.Create(OpCodes.Brtrue,(Instruction)shows.Operand)});

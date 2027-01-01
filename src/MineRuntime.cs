@@ -90,14 +90,8 @@ public static class MajdataMineRuntime
     {
         TouchDrop touch = drop as TouchDrop;
         TouchHoldDrop touchHold = drop as TouchHoldDrop;
-        if (touch == null ? touchHold == null || !touchHold.isFirework : !touch.isFirework) return;
-        MineState state;
-        // Nothing happens to a mine that the player avoids.
-        if (!States.TryGetValue(drop, out state) || state.IsBreak || !IsAvoided(state))
-            ViewerFirework.Add(drop.time + (touch != null ? 0.05f : touchHold.LastFor), MajdataSlidePath.Position(
-                touch != null ? MajdataSlidePath.PlaceText(touch.areaPosition, touch.startPosition) : MajdataSlidePath.PlaceText(touchHold.areaPosition, touchHold.startPosition)));
         if (touch != null) touch.isFirework = false;
-        else touchHold.isFirework = false;
+        if (touchHold != null) touchHold.isFirework = false;
     }
 
     public static void Configure(NoteDrop drop, object note)
@@ -215,9 +209,14 @@ public static class MajdataMineRuntime
     // Majdata has no hit effect for slides, only a result text. A mine goes off like a touch.
     private static void PlaySlideEffect(GameObject star)
     {
-        if (!ViewerAutoplay.Avoids) return;
+        if (ViewerAutoplay.Avoids) PlayButtonEffect(star, true);
+    }
+
+    // The effect of a touch, in place of the hexagons of a tap and the stars of a break.
+    public static void PlayButtonEffect(GameObject place, bool shows)
+    {
         GameObject effect = GameObject.Find("DataLoader").GetComponent<JsonDataLoader>().touchPrefab.GetComponent<TouchDrop>().tapEffect;
-        UnityEngine.Object.Instantiate(effect, star.transform.position, Quaternion.identity);
+        UnityEngine.Object.Instantiate(effect, place.transform.position, Quaternion.identity);
     }
 
     // All moving stars share one layer, so overlapping ones cover each other at random; follow the order of
@@ -295,8 +294,7 @@ public static class MajdataMineRuntime
     {
         NoteEffectManager effects = GameObject.Find("NoteEffects").GetComponent<NoteEffectManager>();
         if (!ViewerAutoplay.Avoids) { effects.PlayEffect(position, false); return; }
-        Private<GameObject[]>(effects, "tapEffects")[position - 1].SetActive(true);
-        Private<Animator[]>(effects, "tapAnimators")[position - 1].SetTrigger("tap");
+        PlayButtonEffect(Private<GameObject[]>(effects, "tapEffects")[position - 1], true);
     }
 
     // Nobody follows a mine slide that the player avoids, so its arrows stay.
@@ -352,6 +350,9 @@ public static class MajdataMineRuntime
         if (MissedGuide(line.time, line.speed)) line.GetComponent<SpriteRenderer>().forceRenderingOff = false;
     }
 
+    // A touch that is over before it could appear was never registered. Removing it failed in every frame, so it stayed forever.
+    public static bool IsRegistered(TouchDrop touch) { return Private<bool>(touch, "isStarted"); }
+
     public static bool BeforeUpdate(NoteDrop drop)
     {
         ShowGuide(drop);
@@ -385,9 +386,7 @@ public static class MajdataMineRuntime
         if (touch != null)
         {
             if (elapsed <= 0.05f) return false;
-            // A seek can skip the brief registration window entirely.
-            if (Private<bool>(touch, "isStarted"))
-                Private<MultTouchHandler>(touch, "multTouchHandler").cancelTouch(touch);
+            Private<MultTouchHandler>(touch, "multTouchHandler").cancelTouch(touch);
             UnityEngine.Object.Destroy(touch);
             End(state, ViewerAutoplay.Touch, touch.time + 0.05f, touch.transform.position, touch.gameObject, () => PlayTouchEffect(touch, touch.tapEffect));
             return true;

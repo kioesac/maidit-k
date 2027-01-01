@@ -21,7 +21,7 @@ if (!(Test-Path -LiteralPath $probeApp)) {
 Copy-Item -LiteralPath (Join-Path $managedDirectory 'Assembly-CSharp.dll') -Destination $probeManaged -Force
 Copy-Item -LiteralPath (Join-Path $managedDirectory 'MajdataMineRuntime.dll') -Destination $probeManaged -Force
 Copy-Item -Path (Join-Path $appDirectory 'Skin\*') -Destination (Join-Path $probeApp 'Skin') -Force
-& $compiler /nologo /target:library /optimize+ "/out:$probeManaged\VerifyViewer.dll" "/reference:$managedDirectory\Assembly-CSharp.dll" "/reference:$managedDirectory\MajdataMineRuntime.dll" "/reference:$managedDirectory\UnityEngine.CoreModule.dll" "/reference:$managedDirectory\UnityEngine.TextRenderingModule.dll" "/reference:$managedDirectory\UnityEngine.AnimationModule.dll" "/reference:$managedDirectory\UnityEngine.ParticleSystemModule.dll" "/reference:$managedDirectory\UnityEngine.ImageConversionModule.dll" "/reference:$managedDirectory\UnityEngine.SpriteMaskModule.dll" "/reference:$managedDirectory\UnityEngine.UI.dll" "/reference:$managedDirectory\UnityEngine.VideoModule.dll" "/reference:$managedDirectory\netstandard.dll" (Join-Path $sourceDirectory 'VerifyViewer.cs')
+& $compiler /nologo /target:library /optimize+ "/out:$probeManaged\VerifyViewer.dll" "/reference:$managedDirectory\Assembly-CSharp.dll" "/reference:$managedDirectory\MajdataMineRuntime.dll" "/reference:$managedDirectory\UnityEngine.CoreModule.dll" "/reference:$managedDirectory\UnityEngine.TextRenderingModule.dll" "/reference:$managedDirectory\UnityEngine.AnimationModule.dll" "/reference:$managedDirectory\UnityEngine.ParticleSystemModule.dll" "/reference:$managedDirectory\UnityEngine.ImageConversionModule.dll" "/reference:$managedDirectory\UnityEngine.SpriteMaskModule.dll" "/reference:$managedDirectory\UnityEngine.UI.dll" "/reference:$managedDirectory\UnityEngine.UIModule.dll" "/reference:$managedDirectory\UnityEngine.VideoModule.dll" "/reference:$managedDirectory\netstandard.dll" (Join-Path $sourceDirectory 'VerifyViewer.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Viewer verifier compilation failed.' }
 
 Add-Type -Path (Join-Path $sourceDirectory 'Mono.Cecil.dll')
@@ -121,6 +121,7 @@ if ($Graphics) {
     Copy-Item -LiteralPath (Join-Path $probeDirectory 'video\pv.mp4'),(Join-Path $probeDirectory 'image\bg.png') -Destination (Join-Path $probeDirectory 'both') -Force
     Copy-Item -LiteralPath (Join-Path $probeDirectory 'image\bg.png') -Destination (Join-Path $probeDirectory 'fireworks') -Force
     & $ffmpeg -v error -y -f lavfi -i 'anullsrc=r=44100:cl=stereo' -t 40 (Join-Path $probeDirectory 'fireworks\out.wav')
+    & $ffmpeg -v error -y -f lavfi -i 'anullsrc=r=44100:cl=stereo' -t 40 (Join-Path $probeDirectory 'long\out.wav')
     if ($LASTEXITCODE -ne 0) { throw 'Test sound could not be made.' }
 }
 $env:MAJDATA_MINE_VERIFY_DIR = $probeDirectory

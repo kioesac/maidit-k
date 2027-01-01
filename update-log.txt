@@ -1,5 +1,34 @@
 maidit-k - update log
 
+v1.0.7 - Fireworks While Scrolling & Better Part Exports
+
+New
+  - Touch fireworks show while you scroll the preview bar.
+  - "Current position" buttons in Export Video. They fill in the start or
+    the end with the time where the editor is.
+  - "Touched sensors light up" setting. Turn it off to see the sensors
+    without any light. This is on by default.
+  - "Small touch fireworks" setting. Turn it on for the small burst of
+    v1.0.6. This is off by default.
+
+Changed
+  - Taps, holds, and breaks end with the effect of a touch instead of
+    hexagons or stars.
+  - The light of the sensors is fainter and smaller, and it fades out
+    after a touch.
+  - Touch fireworks are the ones of Web Mai Chart X by Susuy0725 and
+    contributors: a bright ball, stars, and turning rays with dots that
+    fill the circle. Two that start together both show.
+  - Touch fireworks are behind the notes, the slides, and the combo.
+  - The small burst is bigger and dimmer. Its size only depends on other
+    fireworks that start at the same moment.
+
+Fixed
+  - Exporting a whole song works again. In v1.0.6, ALL PERFECT at the
+    end of the song cancelled the export, and no video was saved.
+  - An export that starts in the middle of a song shows the holds and
+    slides that began long before and are still running.
+
 v1.0.6 - New Fireworks & Export Options
 
 New

@@ -15,7 +15,9 @@ public static class MajdataEditorOptions
     private static readonly string[] GreenText = { "圆圈外显示绿色（抠像用）", "Green outside (chroma key)", "円の外側を緑にする（クロマキー用）" };
     private static readonly string[] OnlyText = { "仅在录制时显示视频", "Show video only when recording", "録画時のみ動画を表示" };
     private static readonly string[] SensorsText = { "显示触摸感应区", "Show sensors", "センサーを表示" };
+    private static readonly string[] LightText = { "触摸时感应区发光", "Touched sensors light up", "触れたセンサーを光らせる" };
     private static readonly string[] MinesText = { "自动演奏避开地雷", "Autoplay avoids mines", "オートプレイでマインを避ける" };
+    private static readonly string[] SmallText = { "小型触摸烟花", "Small touch fireworks", "タッチの花火を小さくする" };
 
     private static float Parse(string text, float fallback)
     {
@@ -45,7 +47,7 @@ public static class MajdataEditorOptions
         return label;
     }
 
-    public static void Load(Window panel, bool fills, float outside, bool green, bool only, bool sensors, bool mines)
+    public static void Load(Window panel, bool fills, float outside, bool green, bool only, bool sensors, bool light, bool mines, bool small)
     {
         // WPF can raise Loaded again on the same window, for example after a theme change.
         if (panel.FindName("VideoFillsWindow") != null) return;
@@ -54,8 +56,8 @@ public static class MajdataEditorOptions
         // Replace the old label: its localization binding would overwrite a changed text.
         grid.Children.Remove(grid.Children.OfType<Label>().Single(label => Grid.GetRow(label) == row));
         foreach (UIElement child in grid.Children)
-            if (Grid.GetRow(child) > row) Grid.SetRow(child, Grid.GetRow(child) + 6);
-        for (int i = 0; i < 6; i++) grid.RowDefinitions.Insert(row + 1, new RowDefinition { Height = GridLength.Auto });
+            if (Grid.GetRow(child) > row) Grid.SetRow(child, Grid.GetRow(child) + 8);
+        for (int i = 0; i < 8; i++) grid.RowDefinitions.Insert(row + 1, new RowDefinition { Height = GridLength.Auto });
 
         Label insideLabel = new Label(), outsideLabel = new Label();
         TextBox box = new TextBox { Text = outside.ToString() };
@@ -67,9 +69,12 @@ public static class MajdataEditorOptions
         Label greenLabel = AddCheck(panel, grid, "GreenOutside", green, row + 3);
         Label onlyLabel = AddCheck(panel, grid, "VideoOnlyWhenRecording", only, row + 4);
         Label sensorsLabel = AddCheck(panel, grid, "ShowSensors", sensors, row + 5);
-        Label minesLabel = AddCheck(panel, grid, "AvoidMines", mines, row + 6);
+        Label lightLabel = AddCheck(panel, grid, "LightSensors", light, row + 6);
+        Label minesLabel = AddCheck(panel, grid, "AvoidMines", mines, row + 7);
+        Label smallLabel = AddCheck(panel, grid, "SmallFirework", small, row + 8);
 
         box.SetBinding(UIElement.IsEnabledProperty, new Binding("IsChecked") { Source = panel.FindName("VideoFillsWindow") });
+        ((CheckBox)panel.FindName("LightSensors")).SetBinding(UIElement.IsEnabledProperty, new Binding("IsChecked") { Source = panel.FindName("ShowSensors") });
         // A video in the whole window leaves nothing outside that could be green.
         CheckBox fill = (CheckBox)panel.FindName("VideoFillsWindow"), key = (CheckBox)panel.FindName("GreenOutside");
         key.IsEnabled = !fills;
@@ -89,7 +94,9 @@ public static class MajdataEditorOptions
             greenLabel.Content = GreenText[language.SelectedIndex];
             onlyLabel.Content = OnlyText[language.SelectedIndex];
             sensorsLabel.Content = SensorsText[language.SelectedIndex];
+            lightLabel.Content = LightText[language.SelectedIndex];
             minesLabel.Content = MinesText[language.SelectedIndex];
+            smallLabel.Content = SmallText[language.SelectedIndex];
         };
         language.SelectionChanged += (sender, e) => translate();
         translate();
@@ -105,7 +112,11 @@ public static class MajdataEditorOptions
 
     public static bool ShowSensors(Window panel) { return IsChecked(panel, "ShowSensors"); }
 
+    public static bool LightSensors(Window panel) { return IsChecked(panel, "LightSensors"); }
+
     public static bool AvoidMines(Window panel) { return IsChecked(panel, "AvoidMines"); }
+
+    public static bool SmallFirework(Window panel) { return IsChecked(panel, "SmallFirework"); }
 
     public static float BackgroundCoverOutside(Window panel, float previous)
     {

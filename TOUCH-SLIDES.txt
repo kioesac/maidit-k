@@ -1,4 +1,4 @@
-maidit-k v1.0.6 - TOUCH SLIDES [EXPERIMENT]
+maidit-k v1.0.7 - TOUCH SLIDES [EXPERIMENT]
 
 Touch slides are an experiment. They may change in a later version.
 

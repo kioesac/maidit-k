@@ -2,12 +2,12 @@
 
 maidit-k is kioesac's customized version of Majdata v4.3.1, a chart editor and viewer for maimai charts. It adds mine notes, an autoplay that avoids them, touch slides, a preview that follows your scrolling, a syntax check, and a background that can fill the whole viewer window. It is free to use.
 
-The current version is v1.0.6. The [update log](update-log.txt) lists what changed.
+The current version is v1.0.7. The [update log](update-log.txt) lists what changed.
 
 ## Download
 
 1. Install the [.NET 6 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/6.0) for Windows if you do not have it.
-2. Download [maidit-k-v1.0.6.zip](https://github.com/kioesac/maidit-k/releases/download/v1.0.6/maidit-k-v1.0.6.zip).
+2. Download [maidit-k-v1.0.7.zip](https://github.com/kioesac/maidit-k/releases/download/v1.0.7/maidit-k-v1.0.7.zip).
 3. Extract the whole folder and keep its files together.
 4. Run `maidit-k.exe`.
 
@@ -87,7 +87,7 @@ Double-click a problem to select its text in the chart.
 
 ### Sensors
 
-Turn on "Show sensors" in the editor settings to see the touch sensors behind the notes. The ones a player has to touch light up. A slide lights every sensor on its way, and always the one closest to its star. Mines light nothing. Exported videos show the sensors too.
+Turn on "Show sensors" in the editor settings to see the touch sensors behind the notes. The ones a player has to touch light up, and the light fades out after the touch. Turn off "Touched sensors light up" to see the sensors without any light. A slide lights every sensor on its way, and always the one closest to its star. Mines light nothing. Exported videos show the sensors too.
 
 ### Video export
 
@@ -95,7 +95,7 @@ Export Video asks for these before it starts:
 
 | Choice | What it does |
 |---|---|
-| Start and End | The part of the song to export, such as `1:05.5`. Leave both empty to export the whole song. |
+| Start and End | The part of the song to export, such as `1:05.5`. Leave both empty to export the whole song. `Current position` fills in the time where the editor is. |
 | Size | `Same as viewer`, `720p`, or `1080p`. The viewer window can stay small. |
 | Frame rate | `60 fps` or `30 fps`. |
 
@@ -103,7 +103,9 @@ maidit-k remembers the size and the frame rate. A window shows the progress and 
 
 ### Touch fireworks
 
-A touch note with `f` ends in a small colored burst. A burst on its own is 1.5 times bigger than bursts that overlap. It can reach past the circle, and the score text stays in front of it.
+A touch note with `f` ends in the firework of [Web Mai Chart X](https://github.com/Susuy0725/web-mai-chart-x): a bright ball, stars, and fifteen colored rays that turn inside the circle. Notes, slides, and the combo stay in front of it. Two that start together both show, and a later one replaces them. Fireworks show while you play, scroll, and export.
+
+Turn on "Small touch fireworks" in the editor settings for a small colored burst instead. It is about 1.5 times bigger when no other one starts at the same moment, and it can reach past the circle.
 
 ### Viewer background
 
@@ -135,7 +137,7 @@ The viewer plays charts automatically. It does not judge input, so you cannot pr
 
 The changes are in [src/](src/). They patch the compiled Majdata v4.3.1 files, so this repository does not contain the full Majdata source. [src/README.md](src/README.md) explains how to build and test them.
 
-v1.0.6 passed its editor, syntax, editor window, and viewer checks. [src/VALIDATION.txt](src/VALIDATION.txt) lists what they cover.
+v1.0.7 passed its editor, syntax, editor window, and viewer checks. [src/VALIDATION.txt](src/VALIDATION.txt) lists what they cover.
 
 ### Code map
 
@@ -146,6 +148,6 @@ Graphify made this map of the source. [Open the interactive map](https://kioesac
 ## Credits and license
 
 - LingFeng-bbben and contributors made [MajdataEdit](https://github.com/LingFeng-bbben/MajdataEdit) and [MajdataView](https://github.com/LingFeng-bbben/MajdataView), the original editor and viewer.
-- Susuy0725 and contributors made [Web Mai Chart X](https://github.com/Susuy0725/web-mai-chart-x). The mine syntax, mine artwork, and preview style are based on its commit `3abe02584637f6b40dc1df8b190df89265d65648`.
+- Susuy0725 and contributors made [Web Mai Chart X](https://github.com/Susuy0725/web-mai-chart-x). The mine syntax, mine artwork, and preview style are based on its commit `3abe02584637f6b40dc1df8b190df89265d65648`. The big firework is a port of the one in commit `70fecdd07c529c492f22540ce1a6013f6bfe49b5`.
 
-The custom source uses the GPL-3.0-or-later license. The [LICENSE](LICENSE) file also covers MajdataEdit and Web Mai Chart X, which use the same GPL-3.0 text. Keep it, these credits, and [src/LICENSE_Mono.Cecil.txt](src/LICENSE_Mono.Cecil.txt) when you share maidit-k.
+The custom source uses the GPL-3.0-or-later license, except `src/ViewerHanabi.cs`, which uses GPL-3.0 like the code it comes from. The [LICENSE](LICENSE) file also covers MajdataEdit and Web Mai Chart X, which use the same GPL-3.0 text. Keep it, these credits, and [src/LICENSE_Mono.Cecil.txt](src/LICENSE_Mono.Cecil.txt) when you share maidit-k.

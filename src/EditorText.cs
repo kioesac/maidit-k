@@ -32,6 +32,7 @@ public static class MajdataText
         { "ExportNote", new[] { "视频会导出到谱面文件夹。", "The video will be saved in the chart folder.", "動画は譜面フォルダーに保存されます。" } },
         { "ExportStart", new[] { "开始时间", "Start time", "開始時間" } },
         { "ExportEnd", new[] { "结束时间", "End time", "終了時間" } },
+        { "ExportNow", new[] { "当前位置", "Current position", "現在の位置" } },
         { "ExportHint", new[] { "例如 1:05.5。留空则导出整首歌。", "For example 1:05.5. Leave both empty to export the whole song.", "例: 1:05.5。空欄のままなら曲全体を書き出します。" } },
         { "ExportSize", new[] { "尺寸", "Size", "サイズ" } },
         { "ExportSameSize", new[] { "与播放器窗口相同", "Same as viewer", "ビューアーと同じ" } },

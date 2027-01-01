@@ -30,6 +30,13 @@ public static class MajdataExportRange
         return total;
     }
 
+    // The same time as a text that Seconds reads.
+    public static string Text(double seconds)
+    {
+        long thousandths = (long)Math.Round(seconds * 1000);
+        return thousandths / 60000 + ":" + (thousandths % 60000 / 1000m).ToString("00.000", CultureInfo.InvariantCulture);
+    }
+
     // Returns what is wrong with a part, or null.
     public static string Problem(double from, double to, bool hasEnd, double length)
     {
@@ -71,6 +78,12 @@ public static class MajdataExportRange
         StackPanel panel = new StackPanel { Margin = new Thickness(16), MaxWidth = 380 };
         panel.Children.Add(new TextBlock { Text = MajdataText.Get("ExportNote"), TextWrapping = TextWrapping.Wrap });
         TextBox start = AddRow(panel, "ExportStart", new TextBox { Width = 90 }), end = AddRow(panel, "ExportEnd", new TextBox { Width = 90 });
+        foreach (TextBox box in new[] { start, end })
+        {
+            Button now = new Button { Content = MajdataText.Get("ExportNow"), Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(8, 0, 0, 0) };
+            now.Click += (sender, e) => box.Text = Text(Bass.BASS_ChannelBytes2Seconds(music, Bass.BASS_ChannelGetPosition(music)));
+            ((Panel)box.Parent).Children.Add(now);
+        }
         panel.Children.Add(new TextBlock { Text = MajdataText.Get("ExportHint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), Opacity = 0.7 });
         object setting = type.GetField("editorSetting", Any).GetValue(editor);
         ComboBox size = AddChoice(panel, "ExportSize", setting, "exportHeight", new[] { 0, 720, 1080 }, MajdataText.Get("ExportSameSize"), "720p (1280x720)", "1080p (1920x1080)");

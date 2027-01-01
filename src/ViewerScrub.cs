@@ -32,7 +32,9 @@ public static class ViewerScrub
         public bool greenOutside;
         public bool videoOnlyWhenRecording;
         public bool showSensors;
+        public bool lightSensors = true;
         public bool avoidMines;
+        public bool smallFirework;
         public float exportEnd;
         public int exportHeight;
         public int exportRate = 60;
@@ -146,9 +148,9 @@ public static class ViewerScrub
     {
         Load(request.jsonPath);
         ViewerAutoplay.Avoids = request.avoidMines;
-        ViewerSensors.Show(request.showSensors);
+        ViewerSensors.Show(request.showSensors, request.lightSensors);
         ViewerBackground.SetGreen(request.greenOutside);
-        ViewerFirework.Prepare();
+        ViewerFirework.Prepare(request.smallFirework);
     }
 
     // The editor only rewrites the file when the chart changed.
@@ -160,6 +162,7 @@ public static class ViewerScrub
         JObject chart = JObject.Parse(File.ReadAllText(path));
         Loaded = null;
         Points.Clear();
+        ViewerFirework.Clear();
         ViewerAutoplay.Read(chart);
         foreach (JToken timing in chart["timingList"])
         {
@@ -176,12 +179,14 @@ public static class ViewerScrub
                 point.HasTouch |= type > 2;
                 if (type != 1 || !(bool)note["isSlideNoHead"])
                 {
-                    MajdataAutoplay.Mine mine = !(bool)note["isMine"] ? null
-                        : ViewerAutoplay.Plan.Find(point.Time, MajdataSlidePath.SensorOf(MajdataSlidePath.PlaceText((char)note["touchArea"], (int)note["startPosition"])), length);
+                    string place = MajdataSlidePath.PlaceText((char)note["touchArea"], (int)note["startPosition"]);
+                    MajdataAutoplay.Mine mine = !(bool)note["isMine"] ? null : ViewerAutoplay.Plan.Find(point.Time, MajdataSlidePath.SensorOf(place), length);
                     bool touch = type == 3 || type == 1 && onTouch;
                     point.HasTouch |= touch;
                     AddHit(point, timing, point.Time + length + (touch ? 0.05f : 0), mine == null && (bool)note["isBreak"] ? ViewerAutoplay.Break
                         : touch ? ViewerAutoplay.Touch : type == 2 || type == 4 ? ViewerAutoplay.Hold : ViewerAutoplay.Tap, mine);
+                    if (type > 2 && (bool)note["isHanabi"])
+                        ViewerFirework.Add(point.Time + length + (touch ? 0.05f : 0), MajdataSlidePath.Position(place), (bool)note["isMine"] && (mine == null || !mine.GoesOff));
                 }
                 if (type != 1) continue;
                 MajdataAutoplay.Mine slide = !(bool)note["isSlideMine"] ? null : ViewerAutoplay.Plan.FindPath((double)note["slideStartTime"], (string)note["noteContent"]);
@@ -196,6 +201,12 @@ public static class ViewerScrub
         Header = chart.ToString(Formatting.None);
         Header = Header.Substring(0, Header.Length - 2);
         Loaded = version;
+    }
+
+    // The start of the first notes that are not over at this time, a little early because the viewer compares it with exact times.
+    public static float FirstRunning(float time)
+    {
+        return Points.Where(p => p.End >= time).Select(p => p.Time).Concat(new[] { time }).Min() - 0.001f;
     }
 
     private static void AddHit(Point point, JToken timing, float time, int kind, MajdataAutoplay.Mine mine)
@@ -232,9 +243,7 @@ public static class ViewerScrub
             GameObject canvas = GameObject.Find(name);
             if (canvas != null) canvas.SetActive(false);
         }
-        Transform effects = GameObject.Find("NoteEffects").transform;
-        foreach (Animator animator in effects.GetComponentsInChildren<Animator>()) animator.Rebind();
-        foreach (Transform tapEffect in effects.GetChild(0)) tapEffect.gameObject.SetActive(false);
+        foreach (Animator animator in GameObject.Find("NoteEffects").GetComponentsInChildren<Animator>()) animator.Rebind();
     }
 
     private static void Clear(JsonDataLoader loader)

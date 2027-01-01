@@ -1,4 +1,4 @@
-# maidit-k v1.0.6 source
+# maidit-k v1.0.7 source
 
 maidit-k is kioesac's personal version of Majdata v4.3.1, adding mine notes, touch slides, individual slide chain duration previews, viewer background settings, a scrolling preview, and a syntax check. See the [project README](../README.md) for downloads and features, and `../update-log.txt`, `../MINE-NOTES.txt`, `../TOUCH-SLIDES.txt`, and `../PREVIEW-BAR.txt` for credits and usage.
 
@@ -11,7 +11,7 @@ This folder contains the source for all maidit-k changes to the supplied compile
 - `Autoplay.cs`: what the player touches in a chart, and which mines that sets off. It holds a table of the sensors under Majdata's slides, taken from the viewer. Compiled into both DLLs.
 - `ViewerAutoplay.cs`: the counts, combo, and MIN line of the viewer with mines, and the fading. Compiled into `MajdataMineRuntime.dll`.
 - `ViewerTouchSlide.cs`: builds touch slides and their start in the viewer. Compiled into `MajdataMineRuntime.dll`.
-- `EditorOptions.cs`: the settings window rows for `Video fills whole window`, `Green outside (chroma key)`, `Show video only when recording`, `Show sensors`, `Autoplay avoids mines`, `Background Dim (inside)`, and `Background Dim (outside)`. Compiled into `MajdataPreview.dll`.
+- `EditorOptions.cs`: the settings window rows for `Video fills whole window`, `Green outside (chroma key)`, `Show video only when recording`, `Show sensors`, `Touched sensors light up`, `Autoplay avoids mines`, `Small touch fireworks`, `Background Dim (inside)`, and `Background Dim (outside)`. Compiled into `MajdataPreview.dll`.
 - `EditorHooks.cs`: sends the scroll position to the viewer, reads the clock once the music moves, and adds the Make Mine, Syntax Check, and Mine Check menu items. It also remembers the chart text and its notes between two changes. Compiled into `MajdataPreview.dll`, like the next eight.
 - `ExportRange.cs`: the window before a video export, with the start and end time, size, and frame rate.
 - `ExportProgress.cs`: the window during a video export, with the progress, the time left, and Cancel.
@@ -26,6 +26,7 @@ This folder contains the source for all maidit-k changes to the supplied compile
 - `ViewerIdle.cs`: switches off notes that are not due yet, and lets the viewer rest while nothing moves or glows. Compiled into `MajdataMineRuntime.dll`, like the next three.
 - `ViewerSensors.cs`: draws the touch sensors, and lights up those `Autoplay.cs` finds.
 - `ViewerFirework.cs`: draws the fireworks of touches and touch holds.
+- `ViewerHanabi.cs`: the big firework, ported from Web Mai Chart X.
 - `ViewerExport.cs`: records the video, or a part of it, in its own size and frame rate, and tells the editor how far it is.
 - `Build.ps1`: compiles these components, writes the encoder settings to `ffarguments.txt`, and applies the patch to the exact unmodified v4.3.1 input assemblies.
 - `VerifyEditor.cs`: parser, sound, JSON, JIT, waveform color, chain timing, mine check, and export sound regression checks.
@@ -72,4 +73,4 @@ Original editor and viewer by [LingFeng-bbben and contributors](https://github.c
 
 Mine syntax, PNG artwork, and preview style follow [Susuy0725/web-mai-chart-x](https://github.com/Susuy0725/web-mai-chart-x), reference commit `3abe02584637f6b40dc1df8b190df89265d65648`. Since maidit-k v1.0.3 the mine PNGs are Majdata's break pictures and the break touch pictures in other colors, and its normal slide and wifi pictures in purple. `Mine.png` and `Hold_Mine_End.png` are recolored originals, and `hold_mine_on.png` is an unchanged original. `mine_miss.png` was drawn for v1.0.6. The `touch*_break*.png` pictures without `mine` in their name are Majdata's touch pictures with the colors of its `tap_break.png`.
 
-New source here is GPL-3.0-or-later. The application folder includes `LICENSE`, the same GPL-3.0 text MajdataEdit and Web Mai Chart X use; keep it and the upstream credits.
+New source here is GPL-3.0-or-later. `ViewerHanabi.cs` is GPL-3.0: it is a C# port of `richHanabi` in `Scripts/render/simaiRenderer.js` of Web Mai Chart X, commit `70fecdd07c529c492f22540ce1a6013f6bfe49b5`, and draws Majdata's own ball and star pictures. The application folder includes `LICENSE`, the same GPL-3.0 text MajdataEdit and Web Mai Chart X use; keep it and the upstream credits.

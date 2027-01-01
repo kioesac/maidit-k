@@ -289,7 +289,7 @@ public static class VerifyViewer
         if (Only != "")
         {
             yield return Stopped();
-            foreach (IEnumerator step in Only == "sensors" ? SensorSteps() : Only == "mines" ? MineSteps() : Only == "fireworks" ? new[] { CheckFireworks() } : Only == "export" ? new[] { CheckExport() } : Only == "green" ? new[] { CheckGreen() } : TouchSlideSteps()) yield return step;
+            foreach (IEnumerator step in Only == "sensors" ? SensorSteps() : Only == "mines" ? MineSteps() : Only == "fireworks" ? new[] { CheckFireworks(), CheckBigFirework() } : Only == "export" ? new[] { CheckPart(), CheckEnding(), CheckExport() } : Only == "green" ? new[] { CheckGreen() } : TouchSlideSteps()) yield return step;
             yield break;
         }
         const float video = 16f / 9, image = 0.75f;
@@ -355,6 +355,9 @@ public static class VerifyViewer
         foreach (IEnumerator step in SensorSteps()) yield return step;
         foreach (IEnumerator step in MineSteps()) yield return step;
         yield return CheckFireworks();
+        yield return CheckBigFirework();
+        yield return CheckPart();
+        yield return CheckEnding();
         yield return CheckExport();
         yield return CheckGreen();
     }
@@ -989,24 +992,32 @@ public static class VerifyViewer
         public string Places;
     }
 
+    private static int Differ(Color32 a, Color32 b) { return Mathf.Abs(a.r - b.r) + Mathf.Abs(a.g - b.g) + Mathf.Abs(a.b - b.b); }
+
     // The fireworks of a paused play, whose clock the check moves by hand.
     private static IEnumerator CheckFireworks()
     {
-        const float big = 1.5f, small = 1;
+        const float big = 2, small = 1.35f;
         // Touches start theirs 0.05 seconds after their time. 0.4 seconds later the rays are at their longest.
         Burst[] bursts = {
             new Burst { Time=1.9f,Places="" }, new Burst { Time=2.45f,Size=big,Places="C" }, new Burst { Time=2.96f,Places="" }, new Burst { Time=4.45f,Size=small,Places="B1 B5" },
-            new Burst { Time=6.45f,Size=small,Places="B2" }, new Burst { Time=7.05f,Size=small,Places="B6" }, new Burst { Time=9.4f,Places="" }, new Burst { Time=9.9f,Size=big,Places="C" },
+            new Burst { Time=6.45f,Size=big,Places="B2" }, new Burst { Time=7.05f,Size=big,Places="B6" }, new Burst { Time=9.4f,Places="" }, new Burst { Time=9.9f,Size=big,Places="C" },
             new Burst { Time=12.45f,Size=big,Places="A3" }, new Burst { Time=14.45f,Size=big,Places="D7" }, new Burst { Time=16.45f,Size=big,Places="mine" },
-            new Burst { Time=18.45f,Size=small,Places="E3" }, new Burst { Time=19.34f,Size=small,Places="E7" }, new Burst { Time=20.45f,Size=big,Places="C" }, new Burst { Time=23.22f,Size=big,Places="C" } };
+            new Burst { Time=18.45f,Size=big,Places="E3" }, new Burst { Time=19.34f,Size=big,Places="E7" }, new Burst { Time=20.45f,Size=big,Places="C" }, new Burst { Time=23.22f,Size=big,Places="C" },
+            // Other touches of the same moment do not count. Two within a tenth of a second do, also the end of a touch hold and a touch.
+            new Burst { Time=25.45f,Size=big,Places="E8" }, new Burst { Time=27.45f,Size=small,Places="A7 E7" }, new Burst { Time=29.95f,Size=small,Places="C E3" } };
         foreach (bool avoids in new[] {false,true})
             foreach (bool fills in new[] {false,true})
             {
                 for (IEnumerator stop = Stopped(); stop.MoveNext();) yield return null;
-                for (IEnumerator play = Play("0","fireworks",",\"backgroundCover\":0.4,\"backgroundCoverOutside\":0.6,\"videoFillsWindow\":" + (fills ? "true" : "false") + ",\"avoidMines\":" + (avoids ? "true" : "false")); play.MoveNext();) yield return null;
+                for (IEnumerator play = Play("0","fireworks",",\"backgroundCover\":0.4,\"backgroundCoverOutside\":0.6,\"videoFillsWindow\":" + (fills ? "true" : "false") + ",\"smallFirework\":true,\"avoidMines\":" + (avoids ? "true" : "false")); play.MoveNext();) yield return null;
                 for (IEnumerator pause = Send("3"); pause.MoveNext();) yield return null;
                 AudioTimeProvider clock = GameObject.Find("AudioTimeProvider").GetComponent<AudioTimeProvider>();
-                MeshRenderer picture = GameObject.Find("Fireworks").GetComponent<MeshRenderer>();
+                MeshRenderer picture = GameObject.Find("Fireworks").GetComponent<MeshRenderer>(), outer = GameObject.Find("FireworksOutside").GetComponent<MeshRenderer>();
+                Canvas combo = GameObject.Find("CanvasCombo").GetComponent<Canvas>();
+                SpriteRenderer dim = GameObject.Find("BackgroundCover").GetComponent<SpriteRenderer>();
+                Check(picture.sortingLayerID == combo.sortingLayerID && picture.sortingOrder < combo.sortingOrder,"The combo is in front of the firework");
+                Check(SortingLayer.GetLayerValueFromID(picture.sortingLayerID) > SortingLayer.GetLayerValueFromID(dim.sortingLayerID) || picture.sortingLayerID == dim.sortingLayerID && picture.sortingOrder > dim.sortingOrder + 2,"The background and the sensors are behind the firework");
                 Window = new RenderTexture(1280,720,24);
                 foreach (Burst burst in bursts)
                 {
@@ -1023,13 +1034,32 @@ public static class VerifyViewer
                     foreach (Vector2 center in centers) wanted.Encapsulate(new Bounds(center,Vector2.one * 3.45f * burst.Size));
                     Check((picture.bounds.min - wanted.min).magnitude < 0.25f && (picture.bounds.max - wanted.max).magnitude < 0.25f,"The firework has its size and place " + what + ": " + picture.bounds + ", expected " + wanted);
                     Color32[] with = Render(1280,720,"firework-" + burst.Time + "-" + fills);
-                    picture.forceRenderingOff = true;
+                    picture.forceRenderingOff = outer.forceRenderingOff = true;
                     Color32[] without = Render(1280,720,"firework-off");
-                    picture.forceRenderingOff = false;
+                    if (burst.Time == 25.45f)
+                    {
+                        // The touch at 25.6 is on the place of this firework.
+                        Renderer[] next = Notes().OfType<TouchDrop>().Single(t => t.time == 25.6f).GetComponentsInChildren<Renderer>();
+                        foreach (Renderer part in next) part.forceRenderingOff = true;
+                        Color32[] bare = Render(1280,720,"firework-off-no-note");
+                        picture.forceRenderingOff = outer.forceRenderingOff = false;
+                        Color32[] behind = Render(1280,720,"firework-no-note");
+                        foreach (Renderer part in next) part.forceRenderingOff = false;
+                        int covered = 0, over = 0;
+                        for (int i = 0; i < with.Length; i++)
+                        {
+                            // Only the solid parts of the note, where it hides what is behind it.
+                            if (Differ(behind[i],bare[i]) < 60 || Differ(without[i],bare[i]) < 60) continue;
+                            if (Differ(with[i],without[i]) < 12) covered++;
+                            else if (Differ(with[i],behind[i]) < 12) over++;
+                        }
+                        Check(covered > 80 && over < covered / 20,"The note is in front of the firework " + what + ": " + covered + ", " + over);
+                    }
+                    picture.forceRenderingOff = outer.forceRenderingOff = false;
                     int inside = 0, outside = 0;
                     for (int i = 0; i < with.Length; i++)
                     {
-                        if (Mathf.Abs(with[i].r - without[i].r) + Mathf.Abs(with[i].g - without[i].g) + Mathf.Abs(with[i].b - without[i].b) < 24) continue;
+                        if (Differ(with[i],without[i]) < 24) continue;
                         Vector2 at = new Vector2(i % 1280 - 639.5f,i / 1280 - 359.5f) * 0.015f;
                         Check(centers.Any(center => (at - center).magnitude < 1.9f * burst.Size),"Nothing flashes far from the note " + what + ", " + at);
                         // The letters next to the circle.
@@ -1038,18 +1068,100 @@ public static class VerifyViewer
                         else inside++;
                     }
                     Check(inside > 1000,"The rays can be seen " + what + ": " + inside);
-                    Check(outside > 300 == (burst.Places == "A3" || burst.Places == "D7"),"The rays go on outside the circle " + what + ": " + outside);
+                    float far = centers.Max(center => center.magnitude) + 1.6f * burst.Size;
+                    Check(far < 5.2f ? outside == 0 : far < 6 || outside > 300,"The rays go on outside the circle " + what + ": " + outside);
                 }
-                // Scrolling away ends a firework of the paused play.
-                for (IEnumerator scrub = Scrub(20.4f,"fireworks"); scrub.MoveNext();) yield return null;
-                yield return null;
-                Check(!picture.enabled,"A scrolled picture has no firework");
+                // A scrolled picture has the same fireworks, whichever way it is reached.
+                string settings = ",\"backgroundCover\":0.4,\"smallFirework\":true,\"avoidMines\":" + (avoids ? "true" : "false");
+                foreach (float time in new[] {20.4f,29.9f,27.3f,16.4f,4.3f,1.9f})
+                {
+                    clock.isStart = false;
+                    clock.AudioTime = time;
+                    yield return null;
+                    yield return null;
+                    bool shows = picture.enabled;
+                    Vector3[] points = picture.GetComponent<MeshFilter>().sharedMesh.vertices;
+                    for (IEnumerator scrub = Scrub(time == 1.9f ? 1 : time - 8,"fireworks",settings); scrub.MoveNext();) yield return null;
+                    for (IEnumerator scrub = Scrub(time,"fireworks",settings); scrub.MoveNext();) yield return null;
+                    yield return null;
+                    Check(picture.enabled == shows && shows == (time != 1.9f && !(avoids && time == 16.4f)),"Scrolling shows a firework like a play at " + time + ", avoids mines: " + avoids + ": " + picture.enabled + ", " + shows);
+                    Vector3[] scrolled = picture.GetComponent<MeshFilter>().sharedMesh.vertices;
+                    Check(!shows || points.Length == scrolled.Length && points.Zip(scrolled,(a,b) => (a - b).magnitude).Max() < 0.001f,"The scrolled firework has the shape of the played one at " + time);
+                }
             }
     }
 
+    // The one with rays over the whole circle.
+    private static IEnumerator CheckBigFirework()
+    {
+        foreach (bool fills in new[] {false,true})
+        {
+            for (IEnumerator stop = Stopped(); stop.MoveNext();) yield return null;
+            string settings = ",\"avoidMines\":true,\"backgroundCover\":0.4,\"backgroundCoverOutside\":0.6,\"videoFillsWindow\":" + (fills ? "true" : "false");
+            for (IEnumerator play = Play("0","fireworks",settings); play.MoveNext();) yield return null;
+            for (IEnumerator pause = Send("3"); pause.MoveNext();) yield return null;
+            AudioTimeProvider clock = GameObject.Find("AudioTimeProvider").GetComponent<AudioTimeProvider>();
+            ViewerFirework firework = GameObject.Find("Fireworks").GetComponent<ViewerFirework>();
+            MeshRenderer picture = firework.GetComponent<MeshRenderer>(), outer = GameObject.Find("FireworksOutside").GetComponent<MeshRenderer>();
+            Window = new RenderTexture(1280,720,24);
+            // The firework of C starts at 2.05, two start at 4.05, that of A3 at 12.05. The one at 16.05 is from an avoided mine.
+            foreach (float time in new[] {2,2.1f,2.45f,3.1f,3.2f,4.45f,12.45f,16.45f})
+            {
+                while (clock.AudioTime < time - 0.2f) { clock.AudioTime += 0.2f; yield return null; }
+                clock.AudioTime = time;
+                for (int i = 0; i < 3; i++) yield return null;
+                string what = "at " + time + ", fills: " + fills;
+                Check(picture.enabled == (time != 2 && time != 3.2f && time != 16.45f) && !outer.enabled,"A big firework shows after its note " + what);
+                if (!picture.enabled) continue;
+                Color32[] with = Render(1280,720,"big-firework-" + time + "-" + fills);
+                picture.forceRenderingOff = true;
+                Color32[] without = Render(1280,720,"big-firework-off");
+                picture.forceRenderingOff = false;
+                int[] around = new int[8];
+                int middle = 0;
+                for (int i = 0; i < with.Length; i++)
+                {
+                    if (Differ(with[i],without[i]) < 24) continue;
+                    Vector2 at = new Vector2(i % 1280 - 639.5f,i / 1280 - 359.5f);
+                    Check(at.magnitude < 362,"The big firework ends at the circle " + what + ", " + at);
+                    if (at.magnitude > 250) around[(int)((Mathf.Atan2(at.y,at.x) / Mathf.PI + 1) * 3.999f)]++;
+                    else if (at.magnitude > 60 && at.magnitude < 100) middle++;
+                }
+                if (time == 2.1f) Check(middle > 10000,"It starts with a light in the middle: " + middle);
+                else if (time == 3.1f) Check(middle == 0,"The middle opens at the end: " + middle);
+                // From A3 they do not reach the other side.
+                else Check((time == 12.45f ? around.Max() : around.Min()) > 2000,"The rays fill the circle " + what + ": " + string.Join(" ",around.Select(n => n.ToString()).ToArray()));
+                if (time != 4.45f) continue;
+                System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+                for (int i = 0; i < 50; i++) firework.SendMessage("LateUpdate");
+                Check(watch.ElapsedMilliseconds < 50 * 8,"Two big fireworks take " + watch.ElapsedMilliseconds / 50f + " ms in a picture");
+                File.AppendAllText(Path.Combine(Directory,"firework-time.txt"),watch.ElapsedMilliseconds / 50f + " ms\r\n");
+                Vector3[] played = picture.GetComponent<MeshFilter>().sharedMesh.vertices;
+                // A scrolled picture has the same rays, and the setting switches them.
+                foreach (bool small in new[] {false,true,false})
+                {
+                    for (IEnumerator scrub = Scrub(1,"fireworks",settings); scrub.MoveNext();) yield return null;
+                    for (IEnumerator scrub = Scrub(time,"fireworks",settings + ",\"smallFirework\":" + (small ? "true" : "false")); scrub.MoveNext();) yield return null;
+                    yield return null;
+                    Vector3[] scrolled = picture.GetComponent<MeshFilter>().sharedMesh.vertices;
+                    bool same = played.Length == scrolled.Length && played.Zip(scrolled,(a,b) => (a - b).magnitude).Max() < 0.02f;
+                    Check(same == !small && outer.enabled == small,"Scrolling shows the chosen firework, small: " + small);
+                }
+                // A newer firework takes the place of both. It stays in this chart, so only the last round adds it.
+                if (!fills) continue;
+                ViewerFirework.Add(time - 0.1f,MajdataSlidePath.Position("E3"),false);
+                yield return null;
+                Vector3[] newer = picture.GetComponent<MeshFilter>().sharedMesh.vertices;
+                float[] place = MajdataSlidePath.Position("E3");
+                Check(((Vector2)(newer[0] + newer[3]) / 2 - new Vector2(place[0],place[1])).magnitude < 0.01f,"Only the newest big firework shows");
+            }
+        }
+    }
+
+    // Green outside the circle, and nothing else changes.
     private static IEnumerator CheckGreen()
     {
-        const string dims = ",\"backgroundCover\":0.4,\"backgroundCoverOutside\":0.6,\"videoFillsWindow\":";
+        const string dims = ",\"smallFirework\":true,\"backgroundCover\":0.4,\"backgroundCoverOutside\":0.6,\"videoFillsWindow\":";
         foreach (bool fills in new[] {false,true})
             foreach (bool scrolls in new[] {false,true})
             {
@@ -1097,6 +1209,77 @@ public static class VerifyViewer
                 for (IEnumerator stop = Stopped(); stop.MoveNext();) yield return null;
                 Check(!ViewerBackground.IsGreen(),"Stop ends the green, as it ends the other settings");
             }
+    }
+
+    // The first picture of a part shows what a play from the beginning shows at that time, also long notes that began much earlier.
+    private static IEnumerator CheckPart()
+    {
+        const float from = 12.5f;
+        List<Shape> played = null;
+        string counts = null;
+        foreach (bool part in new[] {false,true})
+        {
+            for (IEnumerator stop = Stopped(); stop.MoveNext();) yield return null;
+            Window = null;
+            string settings = ",\"backgroundCover\":0.4,\"avoidMines\":true";
+            if (part) for (IEnumerator record = Send("5",",\"jsonPath\":\"" + Path.Combine(Directory,"long","chart.json").Replace('\\','/') + "\",\"startTime\":12.5,\"exportEnd\":14,\"exportHeight\":720,\"exportRate\":60" + settings); record.MoveNext();) yield return null;
+            else for (IEnumerator play = Play("0","long",settings); play.MoveNext();) yield return null;
+            AudioTimeProvider clock = GameObject.Find("AudioTimeProvider").GetComponent<AudioTimeProvider>();
+            if (!part)
+            {
+                for (IEnumerator pause = Send("3"); pause.MoveNext();) yield return null;
+                while (clock.AudioTime < from - 0.1f) { clock.AudioTime += 0.1f; yield return null; }
+            }
+            int limit = Frame + 3000;
+            while (part && clock.AudioTime < from - 0.05f)
+            {
+                if (Frame > limit) throw new Exception("The part never started");
+                yield return null;
+            }
+            clock.isStart = false;
+            clock.AudioTime = from;
+            for (int i = 0; i < 3; i++) yield return null;
+            Freeze();
+            ObjectCounter counter = GameObject.Find("ObjectCounter").GetComponent<ObjectCounter>();
+            string now = counter.tapCount + " " + counter.holdCount + " " + counter.slideCount + " " + counter.touchCount + " " + counter.breakCount + " of " + counter.tapSum + " " + counter.holdSum + " " + counter.slideSum + " " + counter.touchSum + " " + counter.breakSum + ", combo " + ViewerAutoplay.Combo(counter.tapCount + counter.holdCount + counter.slideCount + counter.touchCount + counter.breakCount);
+            Check(GameObject.Find("Fireworks").GetComponent<MeshRenderer>().enabled,"The firework before the part is still there");
+            if (!part)
+            {
+                played = Shapes();
+                counts = now;
+                Check(Notes().Count(note => note.time < 6) == 5,"Five long notes run: " + Notes().Count());
+                Check(ViewerAutoplay.Combo(100) < 100,"The mine before the part was touched: " + counts);
+                continue;
+            }
+            Check(now == counts,"A part has the counts of a play: " + now + ", expected " + counts);
+            Compare(played,Shapes(),"The first picture of a part");
+        }
+        for (IEnumerator stop = Stopped(); stop.MoveNext();) yield return null;
+    }
+
+    // ALL PERFECT at the end of a song ended the recording before the video had all of its pictures.
+    private static IEnumerator CheckEnding()
+    {
+        for (IEnumerator stop = Stopped(); stop.MoveNext();) yield return null;
+        Window = null;
+        string folder = Path.Combine(Directory,"long");
+        for (IEnumerator record = Send("5",",\"jsonPath\":\"" + Path.Combine(folder,"chart.json").Replace('\\','/') + "\",\"startTime\":20,\"exportHeight\":720,\"exportRate\":30,\"avoidMines\":false"); record.MoveNext();) yield return null;
+        bool perfect = false, ended = false;
+        int made = 0, wanted = 100, limit = Frame + 3000;
+        while (made < wanted - 15)
+        {
+            GameObject canvas = GameObject.Find("CanvasAllPerfect");
+            perfect |= canvas != null;
+            ended |= perfect && (canvas == null || canvas.GetComponentsInChildren<DestroySelf>().Any(end => end.ifStopRecording));
+            string[] parts = ViewerExport.Reply().Split('/');
+            Check(parts.Length == 2,"The export goes on after ALL PERFECT, at " + Now() + ", " + made + " of " + wanted);
+            made = int.Parse(parts[0]);
+            wanted = int.Parse(parts[1]);
+            if (Frame > limit) throw new Exception("The export never ended");
+            yield return null;
+        }
+        Check(perfect && ended && File.Exists(Path.Combine(folder,"out.tmp.mp4")),"ALL PERFECT was over before the end of the video: " + perfect + ", " + ended);
+        for (IEnumerator stop = Stopped(); stop.MoveNext();) yield return null;
     }
 
     // Starts exports and cancels them. A finished one would open a folder on the screen.
@@ -1255,6 +1438,14 @@ public static class VerifyViewer
         Check(ViewerAutoplay.Combo(avoids ? 24 : 28) == (avoids ? 10 : 28),"The combo starts again after a miss: " + ViewerAutoplay.Combo(28));
     }
 
+    // Whether the effect of a touch shows at a button.
+    private static bool HasEffect(int button)
+    {
+        float[] place = MajdataSlidePath.Position("A" + button);
+        Vector2 at = new Vector2(place[0],place[1]).normalized * 4.8f;
+        return UnityEngine.Object.FindObjectsOfType<DestroySelf>().Any(effect => effect.name == "TouchEffect(Clone)" && ((Vector2)effect.transform.position - at).magnitude < 0.1f);
+    }
+
     // Follows a real play, and writes down what happens to the mines.
     private static IEnumerator CheckMinePlay(float from)
     {
@@ -1263,7 +1454,6 @@ public static class VerifyViewer
         // The viewer only turns this on for an opening or an export.
         PlayAllPerfect perfect = GameObject.Find("Notes").GetComponent<PlayAllPerfect>();
         perfect.enabled = true;
-        GameObject[] effects = Private<GameObject[]>(GameObject.Find("NoteEffects").GetComponent<NoteEffectManager>(),"tapEffects");
         List<string> happened = new List<string>();
         List<float> late = new List<float>();
         // The mine on C ends 0.05 seconds after its time, like every touch.
@@ -1287,7 +1477,7 @@ public static class VerifyViewer
                     happened.Add("miss " + MajdataSlidePath.Sensors[MajdataSlidePath.Closest(miss.position.x * 1.05f,miss.position.y * 1.05f)]);
                 }
             foreach (HoldDrop hold in Notes().OfType<HoldDrop>().Where(h => h.time == 9 && Now() > 9.05f && Now() < 9.95f)) if (hold.holdEffect.activeInHierarchy) lit.Add(Now());
-            if (Now() > 2.02f && Now() < 2.1f && effects[0].activeInHierarchy != !avoids) happened.Add("effect on button 1 at " + Now());
+            if (Now() > 2.02f && Now() < 2.1f && HasEffect(1) != !avoids) happened.Add("effect on button 1 at " + Now());
             faded |= GameObject.Find("Notes").GetComponentsInChildren<ViewerFade>().Any();
             foreach (float at in new[] {2.06f,3.6f,6.9f,14.1f})
                 if (Now() > at && Now() < at + 0.1f && captured.Add(at.ToString()))
@@ -1370,8 +1560,33 @@ public static class VerifyViewer
                 Check(overlay != null == settings.Contains("true"),"The sensors show only when they are on");
                 if (overlay == null) continue;
                 bool[] lit = overlay.GetComponentsInChildren<MeshRenderer>().Skip(1).Select(sensor => sensor.enabled).ToArray();
-                Check(lit.SequenceEqual(ViewerAutoplay.Plan.Held(time,false)) && lit.Any(on => on),"The held sensors are lit at " + time);
+                bool[] held = ViewerAutoplay.Plan.Held(time,false);
+                Check(held.Any(on => on) && held.Select((on,i) => !on || lit[i]).All(right => right),"The held sensors are lit at " + time);
+                Check(lit.Select((on,i) => !on || held[i] || ViewerAutoplay.Plan.Presses.Any(p => p.Sensor == i && p.To <= time && p.To > time - 0.3f)).All(right => right),"Other sensors are only lit while they fade out at " + time);
             }
+        // The combo covers C. The light of a touch gets weaker after it, in a play and while scrolling. Without the light, the sensors look the same all the time.
+        for (IEnumerator scrub = Scrub(1,"fireworks",""); scrub.MoveNext();) yield return null;
+        MajdataAutoplay.Press last = ViewerAutoplay.Plan.Presses.First(p => MajdataSlidePath.Sensors[p.Sensor] != "C" && ViewerAutoplay.Plan.Presses.All(other => other.From > p.To + 0.4f || other.From < p.To - 0.05f && (other == p || other.Sensor != p.Sensor || other.To < p.To - 0.5f)));
+        float[] middle = MajdataSlidePath.Position(MajdataSlidePath.Sensors[last.Sensor]);
+        foreach (bool lights in new[] {true,false})
+        {
+            List<float> light = new List<float>();
+            foreach (float after in new[] {-0.02f,0.1f,0.2f,0.35f})
+            {
+                for (IEnumerator scrub = Scrub((float)last.To + after,"fireworks",",\"backgroundCover\":1,\"showSensors\":true" + (lights ? "" : ",\"lightSensors\":false")); scrub.MoveNext();) yield return null;
+                Freeze();
+                foreach (Renderer other in UnityEngine.Object.FindObjectsOfType<Renderer>()) if (other.name != "Sensor" && other.name != "BackgroundCover") other.forceRenderingOff = true;
+                yield return null;
+                Window = new RenderTexture(720,720,24);
+                yield return null;
+                Color32[] picture = Render(720,720,"sensors-" + lights + after);
+                int x = (int)(359.5f + middle[0] / 0.015f), y = (int)(359.5f + middle[1] / 0.015f);
+                light.Add(Enumerable.Range(0,100).Average(i => (float)picture[(y - 5 + i / 10) * 720 + x - 5 + i % 10].b));
+                foreach (Renderer other in UnityEngine.Object.FindObjectsOfType<Renderer>()) other.forceRenderingOff = false;
+            }
+            string what = MajdataSlidePath.Sensors[last.Sensor] + " at " + last.To + ": " + string.Join(" ",light.Select(b => b.ToString("0")).ToArray());
+            Check(lights ? light[0] > light[1] + 8 && light[1] > light[2] + 8 && light[2] > light[3] + 8 : light.Max() - light.Min() < 3,"The light of a sensor fades out, lights: " + lights + ", " + what);
+        }
         for (int i = 0; i < 3; i++)
         {
             int again = i;
@@ -1561,7 +1776,7 @@ public static class VerifyViewer
                 NoteDrop[] notes = Notes();
                 Check(!notes.OfType<TapDrop>().Any(n => MajdataMineRuntime.IsMine(n) && n.time == 2),"Mine taps expire at their timestamp");
                 Check(Hits.Count(h => h == "1n") == 1 && Hits.Count(h => h == "2n") == 1 && Hits.Count(h => h == "3n") == 1,"Mine tap, mine with b, and forced star call the normal hit effect once");
-                Check(Private<GameObject[]>(GameObject.Find("NoteEffects").GetComponent<NoteEffectManager>(),"tapEffects").Any(effect => effect.activeSelf),"Normal hit effect objects activate for mines");
+                Check(new[] {1,2,3}.All(HasEffect) && Private<GameObject[]>(GameObject.Find("NoteEffects").GetComponent<NoteEffectManager>(),"tapEffects").All(effect => !effect.activeSelf),"Notes end with the effect of a touch");
                 foreach (HoldDrop hold in notes.OfType<HoldDrop>().Where(MajdataMineRuntime.IsMine))
                     Check(hold.holdEffect.activeSelf,"Mine holds show the normal hold glow");
                 At(2.7f);

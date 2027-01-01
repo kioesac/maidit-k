@@ -88,7 +88,8 @@ public static class ViewerAutoplay
     // One mine of a play has ended.
     public static void Passed(int kind) { MineCounts[kind]++; }
 
-    public static void Missed(float time) { Lost = Hits.Count(hit => !hit.IsMiss && (hit.Time <= time + 0.001f || hit.Start < PlayedFrom)); }
+    // The notes before a part of a song all end in one picture, in any order, so only the last miss counts.
+    public static void Missed(float time) { Lost = Math.Max(Lost, Hits.Count(hit => !hit.IsMiss && (hit.Time <= time + 0.001f || hit.Start < PlayedFrom))); }
 
     public static int Combo(int hits) { return Math.Max(0, hits - Lost); }
 

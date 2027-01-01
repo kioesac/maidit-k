@@ -1,4 +1,4 @@
-maidit-k v1.0.6 - validation
+maidit-k v1.0.7 - validation
 Validated against the supplied Majdata v4.3.1 build.
 
 Original archive SHA-256:
@@ -44,7 +44,7 @@ Original archive SHA-256:
   - The sound of an export is the same as when every sample is added on
     its own.
 
-229774 mine shortcut and wording checks passed:
+229780 mine shortcut and wording checks passed:
   - Every note form turns into a mine and back without other changes.
   - Every message has English, Chinese, and Japanese wording.
 
@@ -63,10 +63,10 @@ Original archive SHA-256:
   - Outside these checks, a copy of the app updated itself from a local
     stand-in for GitHub and opened again.
 
-174 real editor UI checks passed:
+179 real editor UI checks passed:
   - The actual editor starts and handles an empty-window resize.
   - The renamed maidit-k.exe launcher loads the editor and resources.
-  - The maidit-k v1.0.6 title is retained at startup and with all three
+  - The maidit-k v1.0.7 title is retained at startup and with all three
     normal/mine/mixed chart fixtures open.
   - Normal, mine-only, and mixed chart folders open with generated OGG
     audio using the editor's real initFromFile path.
@@ -78,13 +78,14 @@ Original archive SHA-256:
     spans appear on their own rows, with no extra destination span.
   - Mine chain spans use the purple mine marker color, #B46BFF.
   - The settings window shows both background dims, the window fill,
-    the green outside, the recording-only video option, the sensor
-    option, and the mine option in English, Chinese, and Japanese, and
+    the green outside, the recording-only video option, the two sensor
+    options, the mine option, and the small fireworks in English, Chinese, and Japanese, and
     saves them. Invalid text keeps the old value, and old settings files
     still load.
   - The export window takes seconds or minutes and seconds, refuses a
     wrong part, and sends the part to the viewer only once. It saves the
-    size and the frame rate, and sends them too.
+    size and the frame rate, and sends them too. "Current position" fills
+    in the time where the editor is.
   - The progress window shows that the sound is mixed, the percent, and
     the time left. Cancel works while the sound is mixed and while the
     video is made. An error of the sound is passed on. After each of
@@ -103,7 +104,7 @@ Original archive SHA-256:
   - The remembered chart text, cursor place, and line number are right
     after typing, clicking, a new line, and undo.
 
-About 4228000 Unity player integration checks passed with Direct3D 11
+About 9023000 Unity player integration checks passed with Direct3D 11
 enabled (some run once per frame, so the number varies):
   - All mine objects load and use mine sprites and guides.
   - Mine taps, forced stars, slide heads, and holds use the existing hit
@@ -165,16 +166,28 @@ enabled (some run once per frame, so the number varies):
     the end, also in a wifi and in all parts of a chain. A play from the
     middle gives the same end.
   - With it off, mines are hit as in v1.0.4. The MIN line shows either way.
-  - The lit sensors are the held ones. With the setting off, the picture
-    is the same as without the feature.
+  - Notes end with the effect of a touch at their button.
+  - The lit sensors are the held ones. The light fades out after them,
+    and it stays off when its setting is off. Without the sensors, the
+    picture is the same as without the feature.
   - Notes that are not due yet sleep, and a play still shows the same
     sprites as scrolling to the same time, from three starting points.
   - Every slide that the viewer refuses gives a short English message.
   - A paused viewer rests, and scrolling or playing wakes it. It does
     not rest while a held note glows.
   - Stop works when it arrives while a play is still loading.
-  - Fireworks start and end on time, in a play and after a jump. One on
-    its own is 1.5 times bigger, and it shows outside the circle.
+  - Big fireworks start and end on time, fill the circle, and end at its
+    edge. A newer one takes the place of those before it. Two at once take
+    less than 8 ms in each picture. The setting switches between big and
+    small ones, also while scrolling.
+  - Small fireworks start and end on time, in a play and after a jump, and a
+    scrolled picture shows the same ones. One that starts alone is
+    bigger, also next to other touches. Fireworks show outside the
+    circle and stay behind the notes and the combo.
+  - The first picture of an exported part shows the same sprites and
+    counts as a play from the beginning, with long notes that started up
+    to 10 seconds earlier.
+  - ALL PERFECT at the end of a song does not end an export.
   - With the green outside on, everything outside the circle is pure green
     except the texts and their black outline, and the inside stays the
     same. It changes nothing while the background fills the window.

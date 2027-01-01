@@ -558,8 +558,11 @@ internal static class VerifyEditor
             WriteChart(patched,Path.Combine(Path.GetDirectoryName(args[2]),"sensors"),shapes(1).Zip(shapes(6),(one,six) => one + "/" + six).ToArray());
             WriteChart(patched,Path.Combine(Path.GetDirectoryName(args[2]),"presses"),new[] {"1","2h[4:1]","B3","Ch[4:1]","1m","1h[4:1]m","B1m","Ch[4:1]m","1m-5[4:1]m","E2/D3","1-5[4:1]m","1m-5[4:1]"});
             // Alone, two at once, two that overlap by 0.3 and by a few milliseconds, holds, areas at the edge, and mines. The slide sets off the last one.
-            WriteChart(patched,Path.Combine(Path.GetDirectoryName(args[2]),"fireworks"),new[] {"Cf","B1f/B5f","B2f","B6f","Chf[4:1]","A3f","D7f","Cmf","E3f","E7f","Cbf","1-5[4:1]","Cmf"},
-                new[] {2,4,6,6.6,9,12,14,16,18,18.89,20,22,22.77});
+            WriteChart(patched,Path.Combine(Path.GetDirectoryName(args[2]),"fireworks"),new[] {"Cf","B1f/B5f","B2f","B6f","Chf[4:1]","A3f","D7f","Cmf","E3f","E7f","Cbf","1-5[4:1]","Cmf","E8f/A8/A7/E1/E7","E8","A7f","E7f","Chf[4:1]","E3f"},
+                new[] {2,4,6,6.6,9,12,14,16,18,18.89,20,22,22.77,25,25.6,27,27.04,29,29.5});
+            // Long notes that run for more than 5 seconds, and a mine that a slide sets off among the notes before them.
+            WriteChart(patched,Path.Combine(Path.GetDirectoryName(args[2]),"long"),new[] {"1","1-5[4:1]","Cm","2h[1:8]/Ch[1:8]","3-7[1:8]/8w4[1:9]","4/B3","6bh[1:7]","5/E5f","1"},
+                new[] {1,1.5,2.25,2.3,2.5,4,5,12.2,16});
             // The player sets off the mines at 3.5, 6.77, 9 and 13. The wifi and the chain at the end are avoided.
             WriteChart(patched,Path.Combine(Path.GetDirectoryName(args[2]),"mines"),new[] {"1m","2h[2:1]","2m","3","3m","1-5[4:1]","Cm","4m/B7m","6h[2:1]m","6","1-5[4:1]m","2-6[4:1]/2-6[4:1]m","Ch[4:1]m","7bm","8b","1m-5m[4:1]","3mw7[4:1]m","5/1m-3-5[2:1]m"},
                 new[] {2,3,3.5,5,5.08,6,6.77,8,9,9.5,11,13,15,16,17,18,19,20});

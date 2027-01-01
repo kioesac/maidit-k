@@ -52,9 +52,9 @@ public static class ViewerExport
         return wanted == 0 ? "Hello!!!" : Made + "/" + wanted;
     }
 
-    // Notes shortly before a part play too, so its first picture shows long notes that are still running.
-    // shortcut: holds and slides that start more than 5 seconds before the part are missing. Load by their end once someone needs that.
-    public static float LoadFrom(float time) { return time > 0 ? time - Lead : time; }
+    // Notes shortly before a part play too, and so do long notes from any time that are still running then. What is over by then
+    // ends in the first picture, long before the video starts.
+    public static float LoadFrom(float time) { return time > 0 ? ViewerScrub.FirstRunning(time - Lead) : time; }
 
     public static void Begin(ScreenRecorder recorder, string folder) { recorder.StartCoroutine(Record(recorder, folder)); }
 
