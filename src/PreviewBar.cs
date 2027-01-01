@@ -2,6 +2,9 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 
 public static class MajdataPreviewBar
 {
@@ -9,7 +12,8 @@ public static class MajdataPreviewBar
 
     // The same picture as one line through all points, which have up to 20 on every pixel. A line of that length takes
     // most of the time of the whole bar, so this only fills each pixel column from its lowest to its highest place.
-    public static void DrawWave(Graphics graphics, Pen pen, PointF[] points)
+    // The columns go straight into the memory of the picture, because drawing them one by one was the slowest part left.
+    public static void DrawWave(Graphics graphics, Pen pen, PointF[] points, Bitmap picture)
     {
         if (points.Length < 2) return;
         // Zoomed in, the points are apart and the line gets wider than a pixel.
@@ -34,7 +38,62 @@ public static class MajdataPreviewBar
             high = Math.Max(high, to.Y);
         }
         columns.Add(Column(column, low, high));
-        using (SolidBrush brush = new SolidBrush(pen.Color)) graphics.FillRectangles(brush, columns.ToArray());
+        Rectangle all = new Rectangle(0, 0, picture.Width, picture.Height);
+        columns.RemoveAll(c => !c.IntersectsWith(all));
+        if (columns.Count == 0) return;
+        // The background is still one plain color, so one drawn column tells the mixed color of all.
+        using (SolidBrush brush = new SolidBrush(pen.Color)) graphics.FillRectangle(brush, columns[0]);
+        graphics.Flush(FlushIntention.Sync);
+        BitmapData data = picture.LockBits(all, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+        int color = Marshal.ReadInt32(data.Scan0, Math.Max(columns[0].Top, 0) * data.Stride + columns[0].X * 4);
+        foreach (Rectangle place in columns)
+            for (int y = Math.Max(place.Top, 0); y < Math.Min(place.Bottom, all.Height); y++) Marshal.WriteInt32(data.Scan0, y * data.Stride + place.X * 4, color);
+        picture.UnlockBits(data);
+    }
+
+    // The spectrum has 1024 points, most of them less than half a pixel apart. A curve through those looks like straight lines, but takes much longer.
+    public static void DrawSpectrum(Graphics graphics, Pen pen, PointF[] points)
+    {
+        graphics.DrawCurve(pen, points[..129]);
+        graphics.DrawLines(pen, points[128..]);
+    }
+
+    // The pixels of a small mark, for every row, size and part of a pixel that it starts at.
+    private static readonly Dictionary<(float, float, float, float, float, bool), Rectangle[]> Marks = new Dictionary<(float, float, float, float, float, bool), Rectangle[]>();
+
+    public static void DrawTap(Graphics graphics, Pen pen, float x, float y, float width, float height) { DrawMark(graphics, pen, x, y, width, height, true); }
+    public static void DrawTouch(Graphics graphics, Pen pen, float x, float y, float width, float height) { DrawMark(graphics, pen, x, y, width, height, false); }
+
+    // A busy bar has a hundred rings, and drawing them as curves took most of its time. Filling the same pixels is much faster.
+    private static void DrawMark(Graphics graphics, Pen pen, float x, float y, float width, float height, bool round)
+    {
+        RectangleF seen = graphics.VisibleClipBounds;
+        if (!(x < seen.Right + 2 && x + width > seen.Left - 2)) return;
+        int left = (int)MathF.Floor(x);
+        float part = MathF.Floor((x - left) * 64) / 64;
+        if (!Marks.TryGetValue((part, y, width, height, pen.Width, round), out Rectangle[] pixels))
+        {
+            const int edge = 4;
+            List<Rectangle> rows = new List<Rectangle>();
+            using (Bitmap picture = new Bitmap((int)width + 2 * edge + 2, (int)(y + height) + 2 * edge))
+            {
+                using (Graphics small = Graphics.FromImage(picture))
+                {
+                    // The middle of the step, so that both of its ends are equally close.
+                    if (round) small.DrawEllipse(pen, edge + part + 1 / 128f, y, width, height);
+                    else small.DrawRectangle(pen, edge + part + 1 / 128f, y, width, height);
+                }
+                for (int row = 0; row < picture.Height; row++)
+                    for (int from = 0, to; from < picture.Width; from = to + 1)
+                    {
+                        for (to = from; to < picture.Width && picture.GetPixel(to, row).A > 0;) to++;
+                        if (to > from) rows.Add(new Rectangle(from - edge, row, to - from, 1));
+                    }
+            }
+            Marks[(part, y, width, height, pen.Width, round)] = pixels = rows.ToArray();
+        }
+        Rectangle[] places = Array.ConvertAll(pixels, row => new Rectangle(row.X + left, row.Y, row.Width, 1));
+        using (SolidBrush brush = new SolidBrush(pen.Color)) graphics.FillRectangles(brush, places);
     }
 
     private static int Pixel(float place) { return (int)MathF.Floor(place + 0.5f); }

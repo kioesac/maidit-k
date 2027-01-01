@@ -1,10 +1,10 @@
-maidit-k v1.0.4 - validation
+maidit-k v1.0.5 - validation
 Validated against the supplied Majdata v4.3.1 build.
 
 Original archive SHA-256:
 39ED70988014D10F6A2FB3A8019CC21BF31F9C577BE261200F5429F3C61CB5D1
 
-40361 editor checks passed:
+69202 editor checks passed:
   - Original charts produce the same parsed notes and sound events.
   - Mine taps, holds, touches, touch holds, stars, and wifi slides parse.
   - Mine flags survive serialized chart output.
@@ -25,6 +25,10 @@ Original archive SHA-256:
     text safely falls back to the editor's existing single-line preview.
   - The wave of the preview bar, drawn column by column, matches the
     original line except for some single pixels at its edge.
+  - The rings and squares of the preview bar match the original ones, except
+    for 137 of 114434 pixels.
+  - An unchanged chart is not read again. The time at the cursor and the
+    notes stay the same as in the original, with comments and mistakes too.
   - The preview bar skips what is out of sight without losing long holds,
     slides, or fireworks that began earlier.
   - Touch slides follow the sensors of the guide they were planned with,
@@ -32,8 +36,15 @@ Original archive SHA-256:
     after a * keep the start area.
   - All five mirror and rotate menu items move the arrows of slides to
     the mirrored or turned places, for 25 places and four shapes.
+  - The mines the player touches are found in 24 short charts: under
+    taps, holds, and slides, along mine slides, and just before or after
+    them. The list of the mine check names the right text and line.
+  - The impossible note check leaves out mine taps, holds, touches, stars,
+    and slides, and still finds the notes around them.
+  - The sound of an export is the same as when every sample is added on
+    its own.
 
-229714 mine shortcut and wording checks passed:
+229738 mine shortcut and wording checks passed:
   - Every note form turns into a mine and back without other changes.
   - Every message has English, Chinese, and Japanese wording.
 
@@ -52,10 +63,10 @@ Original archive SHA-256:
   - Outside these checks, a copy of the app updated itself from a local
     stand-in for GitHub and opened again.
 
-139 real editor UI checks passed:
+154 real editor UI checks passed:
   - The actual editor starts and handles an empty-window resize.
   - The renamed maidit-k.exe launcher loads the editor and resources.
-  - The maidit-k v1.0.4 title is retained at startup and with all three
+  - The maidit-k v1.0.5 title is retained at startup and with all three
     normal/mine/mixed chart fixtures open.
   - Normal, mine-only, and mixed chart folders open with generated OGG
     audio using the editor's real initFromFile path.
@@ -67,9 +78,9 @@ Original archive SHA-256:
     spans appear on their own rows, with no extra destination span.
   - Mine chain spans use the purple mine marker color, #B46BFF.
   - The settings window shows both background dims, the window fill,
-    the recording-only video option, and the sensor option in English,
-    Chinese, and Japanese, and saves them. Invalid text keeps the old
-    value, and old settings files still load.
+    the recording-only video option, the sensor option, and the mine
+    option in English, Chinese, and Japanese, and saves them. Invalid
+    text keeps the old value, and old settings files still load.
   - The export window takes seconds or minutes and seconds, refuses a
     wrong part, and sends the part to the viewer only once.
   - The request sent to the viewer carries the new settings.
@@ -79,10 +90,14 @@ Original archive SHA-256:
     and its clock agrees with the music within 15 ms.
   - A 48000Hz chart opens without a warning. An .mp3 file without length
     information is scanned to its real length.
-  - The mine key, the Edit and Tools menu items, and the syntax window
-    work on a real chart.
+  - The mine key, the Edit and Tools menu items, the syntax window, and
+    the mine window work on a real chart. The ALL PERFECT sound stays out
+    after a mine that goes off.
+  - The spectrum is drawn in one picture instead of a new one every time.
+  - The remembered chart text, cursor place, and line number are right
+    after typing, clicking, a new line, and undo.
 
-About 13000 Unity player integration checks passed with Direct3D 11
+About 136000 Unity player integration checks passed with Direct3D 11
 enabled (some run once per frame, so the number varies):
   - All mine objects load and use mine sprites and guides.
   - Mine taps, forced stars, slide heads, and holds use the existing hit
@@ -134,11 +149,23 @@ enabled (some run once per frame, so the number varies):
   - A slide holds the sensor closest to its star in every picture of a
     play, for all button slide shapes from two buttons and for touch
     slides. Mines hold no sensor.
+  - The table of slides in Autoplay.cs agrees with the slide models of the
+    viewer for every button slide from every button.
+  - With "Autoplay avoids mines" on, a play and scrolling give the same
+    counts and pictures at 23 times. Four of 17 mines go off, at the right
+    moment and place, with MISS and a new combo. The others fade out
+    without a hit effect, and mine holds are lit only while touched. Only
+    a mine slide that goes off loses its arrows. The others keep them to
+    the end, also in a wifi and in all parts of a chain. A play from the
+    middle gives the same end.
+  - With it off, mines are hit as in v1.0.4. The MIN line shows either way.
   - The lit sensors are the held ones. With the setting off, the picture
     is the same as without the feature.
   - Notes that are not due yet sleep, and a play still shows the same
     sprites as scrolling to the same time, from three starting points.
-  - A paused viewer rests, and scrolling or playing wakes it.
+  - Every slide that the viewer refuses gives a short English message.
+  - A paused viewer rests, and scrolling or playing wakes it. It does
+    not rest while a held note glows.
   - Stop works when it arrives while a play is still loading.
   - No exceptions were logged during the final run.
 
@@ -177,5 +204,5 @@ Preview bar update:
   the prefab child counts read from its running viewer. Changing to a
   different viewer/prefab set requires recapturing those weights.
 
-This validates editor parsing and autoplay preview. This Majdata version
-has no interactive mine input/avoidance judgment system.
+This validates editor parsing and autoplay. This Majdata version has no
+interactive mine input.

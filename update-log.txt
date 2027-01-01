@@ -1,5 +1,34 @@
 maidit-k - update log
 
+v1.0.5 - Autoplay Avoids Mines & Mine Check
+
+New
+  - Autoplay avoids mines. An avoided mine fades out. The arrows of an
+    avoided mine slide stay until its end. When a slide or another note
+    makes the player touch a mine, the mine goes off, MISS appears, the
+    combo starts again at 0, and the score of that mine is lost. This
+    works while you play, scroll, and export. Turn off "Autoplay avoids
+    mines" in the editor settings to hit mines like before.
+  - Mine count. The count list of the viewer has a MIN line in charts
+    with mines. The first number is the mines that were avoided.
+  - Tools > Mine Check lists the mines the player touches. Double-click
+    one to select its text.
+
+Changed
+  - Mines no longer count as TAP, HOD, SLD, TOH, or BRK. They still
+    count in ALL.
+  - Exporting a video starts sooner, because the sound is mixed faster.
+    The sound is the same.
+  - Scrolling uses less of the processor. The waveform bar and the
+    spectrum draw faster.
+  - Error messages in the viewer are short and in English.
+
+Fixed
+  - Impossible Notes Detection leaves out mines, because the player does
+    not hit them.
+  - The glow of a hold or touch hold no longer stutters after you pause
+    the preview.
+
 v1.0.4 - Faster Playing, Faster Export & Sensors
 
 New

@@ -29,28 +29,6 @@ public static class ViewerTouchSlide
         return Convert.ToInt32(Get<object>(note, "noteType")) == 1 && Get<char>(note, "touchArea") != ' ';
     }
 
-    // Majdata counts the start of every slide as a tap. Returns how many of them are touches.
-    private static int Starts(object notes)
-    {
-        return ((IEnumerable)notes).Cast<object>().Count(note => OnTouch(note) && !Get<bool>(note, "isSlideNoHead") && !Get<bool>(note, "isBreak"));
-    }
-
-    public static void FixSum(JsonDataLoader loader, object chart)
-    {
-        ObjectCounter counter = Get<ObjectCounter>(loader, "ObjectCounter");
-        int starts = Get<IEnumerable>(chart, "timingList").Cast<object>().Sum(timing => Starts(Get<object>(timing, "noteList")));
-        counter.tapSum -= starts;
-        counter.touchSum += starts;
-    }
-
-    public static void FixCount(JsonDataLoader loader, object notes)
-    {
-        ObjectCounter counter = Get<ObjectCounter>(loader, "ObjectCounter");
-        int starts = Starts(notes);
-        counter.tapCount -= starts;
-        counter.touchCount += starts;
-    }
-
     // Called for every slide. True means that it is done.
     public static bool Build(JsonDataLoader loader, object timing, object note)
     {
@@ -59,9 +37,10 @@ public static class ViewerTouchSlide
             if (OnTouch(other) && Get<int>(other, "startPosition") <= 8)
                 Set(other, "startPosition", Get<int>(other, "startPosition") + 8 * (1 + "ABCDE".IndexOf(Get<char>(other, "touchArea"))));
         string content = Get<string>(note, "noteContent");
+        MajdataMineRuntime.StartPath(Get<double>(note, "slideStartTime"), content);
         if (content.IndexOfAny("ABCDE".ToCharArray()) < 0) return false;
         List<MajdataSlidePath.Segment> segments = MajdataSlidePath.GetSegments(content, Get<double>(note, "slideStartTime"), Get<double>(note, "slideTime"), Get<float>(timing, "currentBpm"));
-        if (segments.Count == 0) throw new Exception("触摸区星星有错误\nタッチスライドエラー\nTouch slide error: " + content);
+        if (segments.Count == 0) throw new Exception("the touch slide " + content + " cannot be read");
         bool each = false;
         for (int i = segments.Count - 1; i >= 0; i--) each = BuildPart(loader, timing, note, segments[i], i, i == segments.Count - 1);
         if (MajdataSlidePath.IsArea(segments[0].From) && !Get<bool>(note, "isSlideNoHead")) BuildStart(loader, timing, note, segments[0].From, each);

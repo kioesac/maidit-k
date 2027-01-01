@@ -481,16 +481,31 @@ public static class MajdataSyntaxWindow
     private static readonly string[] NoneText = { "没有发现问题", "No problems found", "問題は見つかりませんでした" };
     private static readonly string[] FoundText = { "发现 {0} 个问题。双击或按 Enter 选中该处文本。", "Problems: {0}. Double-click or press Enter to select the text.", "問題: {0}件。ダブルクリックかEnterでその部分を選択します。" };
     private static readonly string[] RefreshText = { "刷新", "Refresh", "更新" };
-    private static View window;
+    // One window for each title.
+    private static readonly Dictionary<string[], View> Windows = new Dictionary<string[], View>();
+
+    public sealed class Row
+    {
+        public string Text;
+        public int Start, Length;
+        public bool IsWarning;
+    }
 
     public static void Show(Window owner, Func<string> getChart, string language, Action<int, int> select)
     {
-        if (window == null)
+        Show(owner, TitleText, NoneText, FoundText, () => MajdataSyntaxChecker.Check(getChart()).Select(problem => new Row {
+            Text = MajdataSyntaxChecker.Describe(problem, language), Start = problem.Start, Length = problem.Length, IsWarning = problem.IsWarning }).ToList(), language, select);
+    }
+
+    public static void Show(Window owner, string[] title, string[] none, string[] found, Func<List<Row>> find, string language, Action<int, int> select)
+    {
+        View window;
+        if (!Windows.TryGetValue(title, out window))
         {
-            window = new View { Owner = owner };
-            window.Closed += (sender, e) => window = null;
+            Windows[title] = window = new View { Owner = owner, TitleTexts = title, NoneTexts = none, FoundTexts = found };
+            window.Closed += (sender, e) => Windows.Remove(title);
         }
-        window.GetChart = getChart;
+        window.Find = find;
         window.LanguageName = language;
         window.SelectText = select;
         window.Refresh();
@@ -501,7 +516,8 @@ public static class MajdataSyntaxWindow
 
     private sealed class View : Window
     {
-        public Func<string> GetChart;
+        public string[] TitleTexts, NoneTexts, FoundTexts;
+        public Func<List<Row>> Find;
         public string LanguageName;
         public Action<int, int> SelectText;
         private readonly TextBlock summary = new TextBlock { Margin = new Thickness(6), FontSize = 13, FontWeight = FontWeights.Bold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
@@ -545,18 +561,18 @@ public static class MajdataSyntaxWindow
         {
             ListBoxItem item = list.SelectedItem as ListBoxItem;
             if (item == null) return;
-            SyntaxProblem problem = (SyntaxProblem)item.Tag;
-            SelectText(problem.Start, problem.Length);
+            Row row = (Row)item.Tag;
+            SelectText(row.Start, row.Length);
         }
 
         public void Refresh()
         {
             int language = MajdataSyntaxChecker.LanguageIndex(LanguageName);
-            List<SyntaxProblem> problems = MajdataSyntaxChecker.Check(GetChart());
-            Title = TitleText[language];
+            List<Row> problems = Find();
+            Title = TitleTexts[language];
             refresh.Content = RefreshText[language];
-            summary.Text = problems.Count == 0 ? NoneText[language] : string.Format(FoundText[language], problems.Count);
-            string[] lines = problems.Select(problem => MajdataSyntaxChecker.Describe(problem, LanguageName)).ToArray();
+            summary.Text = problems.Count == 0 ? NoneTexts[language] : string.Format(FoundTexts[language], problems.Count);
+            string[] lines = problems.Select(problem => problem.Text).ToArray();
             ListBoxItem[] old = list.Items.Cast<ListBoxItem>().ToArray();
             // Keep unchanged rows, so a double-click that also activates the window still lands on its row.
             if (old.Select(item => ((TextBlock)item.Content).Text).SequenceEqual(lines))

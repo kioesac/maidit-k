@@ -89,7 +89,8 @@ internal static class VerifySyntax
     private static int Play(string chart)
     {
         // Serialize only replaces the list when it reads the whole chart.
-        object before = NoteList.GetValue(null);
+        object before = Activator.CreateInstance(NoteList.FieldType);
+        NoteList.SetValue(null, before);
         TextWriter console = Console.Out;
         // It prints every ` group and every exception.
         Console.SetOut(TextWriter.Null);

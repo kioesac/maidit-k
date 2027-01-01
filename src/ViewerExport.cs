@@ -54,7 +54,7 @@ public static class ViewerExport
         int width = Screen.width, height = Screen.height;
         if (width % 2 != 0 || height % 2 != 0)
         {
-            message.text = "无法开始编码，因为分辨率宽度或高度不是偶数。\nCan not start render because the width/height is not even.\n当前分辨率:" + width + "x" + height + "\n";
+            message.text = "Cannot export: the viewer is " + width + "x" + height + ", but both numbers must be even.";
             yield break;
         }
         AudioTimeProvider clock = GameObject.Find("AudioTimeProvider").GetComponent<AudioTimeProvider>();
@@ -96,12 +96,13 @@ public static class ViewerExport
         Recording = false;
         Finish();
         while (!encoder.HasExited) yield return null;
+        if (message.text != "") message.text += "\n";
         if (File.Exists(file) && encoder.ExitCode == 0)
         {
-            message.text += "渲染成功，视频生成在" + folder + "\\out.mp4\nRender Successed\nExitCode:0";
+            message.text += "Video saved: " + file;
             ShowInFolder(file);
         }
-        else message.text += "编码器已退出\nFFmpeg Exited.\nExitCode:" + encoder.ExitCode;
+        else message.text += "Export failed (FFmpeg error " + encoder.ExitCode + "). See out.log in the chart folder.";
         clock.isStart = false;
         background.PauseVideo();
     }

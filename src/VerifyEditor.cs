@@ -242,7 +242,7 @@ internal static class VerifyEditor
                 object picture = Activator.CreateInstance(bitmap,new object[] {720,75}), draw = graphics.GetMethod("FromImage").Invoke(null,new[] {picture});
                 object gray = Activator.CreateInstance(pen,new[] {renderer.GetMethod("WaveColor").Invoke(null,null),720f / count});
                 if (k == 0) graphics.GetMethod("DrawLines",new[] {pen,point.MakeArrayType()}).Invoke(draw,new[] {gray,points});
-                else wave.Invoke(null,new[] {draw,gray,points});
+                else wave.Invoke(null,new[] {draw,gray,points,picture});
                 graphics.GetMethod("Flush",Type.EmptyTypes).Invoke(draw,null);
                 pictures[k] = new bool[720 * 75];
                 for (int i = 0; i < pictures[k].Length; i++)
@@ -260,16 +260,181 @@ internal static class VerifyEditor
             int different = pictures[0].Where((drawn,i) => drawn != pictures[1][i]).Count(), all = pictures[0].Count(drawn => drawn);
             Check(different <= all / 10,"the wave looks the same with " + count + " points: " + different + " of " + all + " pixels differ");
         }
-        wave.Invoke(null,new object[] {null,null,Array.CreateInstance(point,0)});
+        wave.Invoke(null,new object[] {null,null,Array.CreateInstance(point,0),null});
+    }
+
+    // Rings and squares have the pixels that the original drawing gives them.
+    private static void CheckMarks(Editor editor)
+    {
+        Type renderer = AssemblyLoadContext.GetLoadContext(editor.Assembly).LoadFromAssemblyPath(Path.Combine(AppDirectory,"MajdataPreview.dll")).GetType("MajdataPreviewBar",true);
+        Type[] types = renderer.GetMethod("DrawTap").GetParameters().Select(p => p.ParameterType).ToArray();
+        Type graphics = types[0], bitmap = graphics.Assembly.GetType("System.Drawing.Bitmap",true);
+        object color = renderer.GetMethod("WaveColor").Invoke(null,null);
+        color = color.GetType().GetMethod("FromArgb",new[] {typeof(int),typeof(int),typeof(int)}).Invoke(null,new object[] {255,182,193});
+        Random random = new Random(5);
+        int different = 0, all = 0;
+        for (int i = 0; i < 4000; i++)
+        {
+            bool round = i % 2 == 0;
+            int[][] pictures = new int[2][];
+            object[] place = { null, Activator.CreateInstance(types[1],new[] {color,2f}), (float)(random.NextDouble() * 50 - 5), (i / 2 % 9) * 6.875f + 5.5f, 5f, 5f };
+            for (int k = 0; k < 2; k++)
+                using (IDisposable picture = (IDisposable)Activator.CreateInstance(bitmap,new object[] {40,75}))
+                using (IDisposable draw = (IDisposable)graphics.GetMethod("FromImage").Invoke(null,new object[] {picture}))
+                {
+                    place[0] = draw;
+                    if (k == 0) graphics.GetMethod(round ? "DrawEllipse" : "DrawRectangle",types.Skip(1).ToArray()).Invoke(draw,place.Skip(1).ToArray());
+                    else renderer.GetMethod(round ? "DrawTap" : "DrawTouch").Invoke(null,place);
+                    graphics.GetMethod("Flush",Type.EmptyTypes).Invoke(draw,null);
+                    MethodInfo pixel = bitmap.GetMethod("GetPixel"), number = color.GetType().GetMethod("ToArgb");
+                    int top = (int)(float)place[3] - 2, left = Math.Max(0,(int)Math.Floor((float)place[2]) - 2);
+                    pictures[k] = Enumerable.Range(0,120).Select(n => left + n % 10 < 40 && top + n / 10 < 75 ? (int)number.Invoke(pixel.Invoke(picture,new object[] {left + n % 10,top + n / 10}),null) : 0).ToArray();
+                }
+            different += pictures[0].Where((drawn,n) => drawn != pictures[1][n]).Count();
+            all += pictures[0].Count(drawn => drawn != 0);
+            Check(pictures[0].Any(drawn => drawn != 0) == pictures[1].Any(drawn => drawn != 0),"a mark at " + place[2] + " is drawn on both");
+        }
+        Console.WriteLine("Marks: " + different + " of " + all + " pixels differ");
+        Check(different < all / 100,"marks look the same: " + different + " of " + all + " pixels differ");
+    }
+
+    // An unchanged chart is not read again, and the time at the cursor stays the same.
+    private static void CheckLastChart(Editor editor,Editor original)
+    {
+        string[] charts = {
+            "(120){4}1,2/3,,4h[4:1],\n|| a comment, with (100){8}1,\n{8}5-1[4:1],,(200)6`7`8,\n<HS*2>C,\nB1,1,E", "|| first a comment\n(150){4}1,2,", "(120){4}1,(130),(", "", "no beat,,1,",
+            "(170){16}" + string.Concat(Enumerable.Range(0,400).Select(i => i % 8 + 1 + (i % 7 == 0 ? "/C" : "") + (i % 16 == 15 ? ",\n" : ","))) + "E" };
+        Random random = new Random(9);
+        // Without a tempo, the next note is endlessly far away.
+        JsonSerializerOptions endless = new JsonSerializerOptions { NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals };
+        TextWriter output = Console.Out;
+        Console.SetOut(TextWriter.Null);
+        Func<Editor,string,long,double> read = (one,text,position) => (double)one.Process.GetMethod("Serialize").Invoke(null,new object[] {text,position});
+        Func<Editor,string,object> list = (one,name) => one.Process.GetField(name).GetValue(null);
+        foreach (float first in new[] {0f,1.5f})
+            foreach (string chart in charts)
+            {
+                foreach (Editor one in new[] {editor,original}) { one.Process.GetField("first").SetValue(null,first); one.Process.GetField("other_commands").SetValue(null,""); }
+                double start = read(editor,chart,0), expected = read(original,chart,0);
+                bool fails = chart.EndsWith("(");
+                Check(start.Equals(expected),"the time at the start of " + chart.Split('\n')[0]);
+                object notes = list(editor,"notelist"), timings = list(editor,"timinglist");
+                foreach (int position in Enumerable.Range(0,Math.Min(chart.Length + 3,120)).Concat(Enumerable.Range(0,300).Select(i => random.Next(chart.Length + 3))))
+                    Check(read(editor,chart,position).Equals(read(original,chart,position)),"the time at " + position + " in " + chart.Split('\n')[0]);
+                Check(fails || list(editor,"notelist") == notes && list(editor,"timinglist") == timings,"an unchanged chart is not read again");
+                foreach (string name in new[] {"notelist","timinglist"})
+                    Check(JsonSerializer.Serialize(Fields(list(editor,name),true),endless) == JsonSerializer.Serialize(Fields(list(original,name),true),endless),"the same " + name + " for " + chart.Split('\n')[0]);
+            }
+        string text = "(120){4}1,2,3,";
+        read(editor,text,0);
+        object before = list(editor,"notelist");
+        editor.Process.GetField("first").SetValue(null,3f);
+        Check(read(editor,text,0) == 3 && list(editor,"notelist") != before,"another start time reads the chart again");
+        editor.Process.GetMethod("ClearData").Invoke(null,null);
+        read(editor,text,0);
+        Check(((ICollection)list(editor,"notelist")).Count == 3,"an emptied list reads the chart again");
+        read(editor,text + "4,",0);
+        Check(((ICollection)list(editor,"notelist")).Count == 4,"another text reads the chart again");
+        Console.SetOut(output);
+    }
+
+    // Which mines the player sets off, and the impossible note check without mines.
+    private static void CheckMines(Editor editor)
+    {
+        Assembly preview = AssemblyLoadContext.GetLoadContext(editor.Assembly).LoadFromAssemblyPath(Path.Combine(AppDirectory,"MajdataPreview.dll"));
+        Type check = preview.GetType("MajdataMineCheck",true);
+        object window = FormatterServices.GetUninitializedObject(editor.Window);
+        Action<string> read = text => {
+            editor.Process.GetField("other_commands").SetValue(null,"");
+            editor.Process.GetMethod("Serialize").Invoke(null,new object[] {text,0L});
+        };
+        // Every group is a sixteenth of a second after the one before it.
+        foreach (var sample in new[] {
+            new { Chart="1m,", Hit="" }, new { Chart="1/1m,", Hit="1" }, new { Chart="1/2m,", Hit="" },
+            // A tap or the end of a hold lets go early, the middle of a hold cannot.
+            new { Chart="3,3m,", Hit="" }, new { Chart="{128}3,,3m,", Hit="3" }, new { Chart="2h[4:1],2m,", Hit="2" }, new { Chart="2h[4:1],,,,,,,,2m,", Hit="" }, new { Chart="2h[4:1],,,,,,,2m,", Hit="2" },
+            new { Chart="6h[4:1]m,6,", Hit="6h[4:1]" }, new { Chart="Ch[4:1]m,B1,", Hit="" },
+            // Slides: over a mine, past it, along a mine slide, across one, and the other way.
+            new { Chart="1-5[4:1],,,,,,,,,,,,Cm,", Hit="C" }, new { Chart="1-5[4:1],,,,,,,,,,,,B2m,", Hit="" }, new { Chart="1-5[4:1],,,,,,Cm,", Hit="" }, new { Chart="1-5[4:1]/1-5[4:1]m,", Hit="1-5[4:1]" }, new { Chart="1-5[4:1]/3-7[4:1]m,", Hit="" }, new { Chart="5-1[4:1]/1-5[4:1]m,", Hit="" },
+            new { Chart="1-5[4:1]/1w5[4:1]m,", Hit="" }, new { Chart="1w5[4:1]/1-5[4:1]m,", Hit="1-5[4:1]" }, new { Chart="B1-5[4:1],,,,,,,,,,Cm,", Hit="C" },
+            // Mines never set off mines, and a mistake in a slide changes nothing.
+            new { Chart="1m-5m[4:1]/3m-7m[4:1]/Cm,", Hit="" }, new { Chart="1-1[4:1],1m,", Hit="" } })
+        {
+            read("(120){32}" + sample.Chart + ",,,,");
+            object plan = check.GetMethod("Plan").Invoke(null,new[] {window});
+            string hit = string.Join(" ",Notes(Value(plan,"Mines")).Where(mine => (bool)mine.GetType().GetProperty("GoesOff").GetValue(mine)).Select(mine => (string)Value(mine,"Note")));
+            Check(hit == sample.Hit,"mines the player touches in " + sample.Chart + ": " + hit);
+        }
+        // The list names the place in the text.
+        string chart = "(120){4}2h[1:1],2m,\n|| 3,3m,\n{8}<HS*2>5/\n6,(130){8}6m/\n5m/7,3m,";
+        read(chart);
+        object[] rows = Notes(check.GetMethod("Rows").Invoke(null,new[] {chart,check.GetMethod("Plan").Invoke(null,new[] {window})}));
+        Func<object,string> place = row => chart.Substring((int)Value(row,"Start"),(int)Value(row,"Length"));
+        Check(rows.Length == 1 && place(rows[0]) == "2m" && (string)Value(rows[0],"Text") == "Line 1, 0:00.50: 2h[1:1] touches the mine 2","mine check lists " + string.Join(" | ",rows.Select(row => Value(row,"Text") + " at " + place(row))));
+        chart = "(120){4},,\r\n|| 3,3m,\r\n{8}<HS*2>5h[1:1]/\r\n6h[1:1],(130){8}6m/\r\n5m/7,3m,".Replace("\r","");
+        read(chart);
+        rows = Notes(check.GetMethod("Rows").Invoke(null,new[] {chart,check.GetMethod("Plan").Invoke(null,new[] {window})}));
+        Check(rows.Length == 2 && rows.All(row => place(row) == "6m/\n5m/7"),"a group over two lines is selected whole: " + string.Join(" | ",rows.Select(row => Value(row,"Text") + " at " + place(row))));
+
+        Type muri = editor.Assembly.GetType("MajdataEdit.MuriCheck",true);
+        Type json = muri.GetField("SLIDE_TIME").FieldType;
+        object detector = FormatterServices.GetUninitializedObject(muri);
+        muri.GetField("SLIDE_TIME").SetValue(detector,json.GetMethod("Parse",new[] {typeof(string)}).Invoke(null,new object[] {File.ReadAllText(Path.Combine(AppDirectory,"slide_time.json"))}));
+        foreach (var sample in new[] {
+            new { Chart="1/2/3,", Hands=1, Slides=0 }, new { Chart="1/2/3m,", Hands=0, Slides=0 }, new { Chart="1/2/3h[4:1]m,", Hands=0, Slides=0 }, new { Chart="1/2/B3m,", Hands=0, Slides=0 }, new { Chart="1/B3,", Hands=-1, Slides=-1 },
+            new { Chart="1m-5[4:1]/2/3,", Hands=0, Slides=0 }, new { Chart="1-5[4:1]m/2/3,", Hands=1, Slides=0 }, new { Chart="1m-5m[4:1]/2/3,", Hands=0, Slides=0 }, new { Chart="1m-5[4:1]*-4[4:1]/2/3,", Hands=0, Slides=0 },
+            new { Chart="1m-5[1:1],,,,,,,,,2,2/3,", Hands=1, Slides=0 }, new { Chart="1-5m[1:1],,,,,,,,,2,2/3,", Hands=0, Slides=0 },
+            new { Chart="1-3[16:3],,,,,,,,,,,,,,3,", Hands=0, Slides=1 }, new { Chart="1-3[16:3],,,,,,,,,,,,,,3m,", Hands=0, Slides=0 }, new { Chart="1-3m[16:3],,,,,,,,,,,,,,3,", Hands=0, Slides=0 }, new { Chart="1-3[16:3],,,,,,,,,,,,,,3m-7[4:1],", Hands=0, Slides=0 } })
+        {
+            read("(120){32}" + sample.Chart + ",,,,");
+            if (sample.Hands < 0) continue;
+            int hands = (int)muri.GetMethod("multNoteDetect",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(detector,null), slides = (int)muri.GetMethod("slideDetect",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(detector,new object[] {0.15});
+            Check(hands > 0 == sample.Hands > 0 && slides > 0 == sample.Slides > 0,"impossible notes in " + sample.Chart + ": " + hands + " " + slides);
+        }
+    }
+
+    // The file must be the same as when every sample is added on its own, in the order of Majdata.
+    private static void CheckExportSound(Editor editor)
+    {
+        Type export = AssemblyLoadContext.GetLoadContext(editor.Assembly).LoadFromAssemblyPath(Path.Combine(AppDirectory,"MajdataPreview.dll")).GetType("MajdataExportSound",true);
+        string[] names = {"Answer","Judge","JudgeBreak","JudgeEX","Break","Hanabi","TouchHold","Track","Slide","Touch","AllPerfect","FullComboFanfare","Clock","BreakSlideStart","BreakSlide","JudgeBreakSlide"};
+        float[] levels = {0.7f,0.6f,0.65f,0.4f,0.55f,0.3f,0.45f,0.2f,0.15f};
+        int[] volumes = {1,2,7,3,7,4,4,-1,6,5,0,0,0,6,8,8};
+        const int count = 20000;
+        Random random = new Random(5);
+        Func<int,short[]> noise = length => Enumerable.Range(0,length).Select(i => (short)random.Next(-32768,32768)).ToArray();
+        short[] music = noise(count + 10), start = noise(300), lead = new short[500];
+        Dictionary<string,short[]> tracks = names.Where(name => name != "Track").ToDictionary(name => name,name => new short[count]);
+        foreach (short[] track in tracks.Values)
+            foreach (int at in new[] {0,700,900,count - 50,count + 5})
+            {
+                short[] sound = noise(400), before = (short[])track.Clone();
+                export.GetMethod("Place").Invoke(null,new object[] {track,at,sound});
+                Check(Enumerable.Range(0,count).All(i => track[i] == (i >= at && i < at + 400 ? sound[i - at] : before[i])),"a hit sound is placed at " + at);
+            }
+        string folder = Path.Combine(Path.GetTempPath(),"maidit-k","export-sound");
+        Directory.CreateDirectory(folder);
+        export.GetMethod("Write").Invoke(null,new object[] {new byte[] {1,2,3},lead,start,music,(long)count,tracks,levels[0],levels[1],levels[2],levels[3],levels[4],levels[5],levels[6],levels[7],levels[8],folder});
+        byte[] written = File.ReadAllBytes(Path.Combine(folder,"out.wav"));
+        Check(written.Length == 3 + 1000 + count * 2 && written.Take(3).SequenceEqual(new byte[] {1,2,3}),"the exported sound has its header and length");
+        for (int i = 0; i < 500; i++) Check(BitConverter.ToInt16(written,3 + i * 2) == (i < 300 ? start[i] : 0),"the start sound is in the lead at " + i);
+        for (int i = 0; i < count; i++)
+        {
+            float sum = music[i] * levels[0];
+            foreach (string name in tracks.Keys) sum += tracks[name][i] * levels[volumes[Array.IndexOf(names,name)]] * (name == "Break" ? 0.75f : 1);
+            Check(BitConverter.ToInt16(written,1003 + i * 2) == (short)Math.Clamp((int)sum,-32768,32767),"the sounds are mixed at " + i);
+        }
+        Directory.Delete(folder,true);
     }
 
     // One note group every second from second 2.
-    private static void WriteChart(Editor editor, string folder, string[] groups)
+    private static void WriteChart(Editor editor, string folder, string[] groups, double[] times = null)
     {
         Directory.CreateDirectory(folder);
         object[] timings = groups.Select((text,i) => {
-            object timing = Activator.CreateInstance(editor.Timing,new object[] {2.0 + i,0,i,text,120f,1f});
-            return (object)new {time=2.0 + i,currentBpm=120f,HSpeed=1f,rawTextPositionY=i,noteList=Fields(editor.Timing.GetMethod("getNotes").Invoke(timing,null))};
+            double at = times == null ? 2.0 + i : times[i];
+            object timing = Activator.CreateInstance(editor.Timing,new object[] {at,0,i,text,120f,1f});
+            return (object)new {time=at,currentBpm=120f,HSpeed=1f,rawTextPositionY=i,noteList=Fields(editor.Timing.GetMethod("getNotes").Invoke(timing,null))};
         }).ToArray();
         File.WriteAllText(Path.Combine(folder,"chart.json"),JsonSerializer.Serialize(new {title="Touch slides",artist="Test",designer="Test",difficulty="MASTER",level="1",diffNum=4,timingList=timings}));
     }
@@ -378,6 +543,10 @@ internal static class VerifyEditor
         CheckPreview(patched);
         CheckTouchSlides(patched);
         CheckBar(patched);
+        CheckMarks(patched);
+        CheckLastChart(patched,original);
+        CheckMines(patched);
+        CheckExportSound(patched);
         Console.WriteLine("PASS: " + Checks + " editor checks (ordinary regression, mine parsing, JSON, sound, gray waveform, chain segment timing).");
         if (args.Length > 2)
         {
@@ -388,6 +557,9 @@ internal static class VerifyEditor
             Func<int,IEnumerable<string>> shapes = from => new[] { new { Shape="-",Steps="23456" }, new { Shape="<",Steps="01234567" }, new { Shape=">",Steps="01234567" }, new { Shape="^",Steps="123567" }, new { Shape="v",Steps="123567" }, new { Shape="p",Steps="01234567" }, new { Shape="q",Steps="01234567" }, new { Shape="pp",Steps="01234567" }, new { Shape="qq",Steps="01234567" }, new { Shape="s",Steps="4" }, new { Shape="z",Steps="4" }, new { Shape="w",Steps="4" }, new { Shape="V" + button(from,2),Steps="4567" }, new { Shape="V" + button(from,6),Steps="1234" } }.SelectMany(shape => shape.Steps.Select(steps => from + shape.Shape + button(from,steps - '0') + "[4:1]"));
             WriteChart(patched,Path.Combine(Path.GetDirectoryName(args[2]),"sensors"),shapes(1).Zip(shapes(6),(one,six) => one + "/" + six).ToArray());
             WriteChart(patched,Path.Combine(Path.GetDirectoryName(args[2]),"presses"),new[] {"1","2h[4:1]","B3","Ch[4:1]","1m","1h[4:1]m","B1m","Ch[4:1]m","1m-5[4:1]m","E2/D3","1-5[4:1]m","1m-5[4:1]"});
+            // The player sets off the mines at 3.5, 6.77, 9 and 13. The wifi and the chain at the end are avoided.
+            WriteChart(patched,Path.Combine(Path.GetDirectoryName(args[2]),"mines"),new[] {"1m","2h[2:1]","2m","3","3m","1-5[4:1]","Cm","4m/B7m","6h[2:1]m","6","1-5[4:1]m","2-6[4:1]/2-6[4:1]m","Ch[4:1]m","7bm","8b","1m-5m[4:1]","3mw7[4:1]m","5/1m-3-5[2:1]m"},
+                new[] {2,3,3.5,5,5.08,6,6.77,8,9,9.5,11,13,15,16,17,18,19,20});
             string[] sample = { "1m/5", "2bm", "3$m", "3mh[2:1]", "4bmh[2:1]", "A1m", "Ch[2:1]m", "1m-5m[4:1]", "2-6[4:1]m", "3m-7[4:1]", "4m-6-8[2:1]m", "5mw1[4:1]m", "B2bm", "Ch[4:1]bm", "1/3/5/7" };
             double[] times = {2,2,2,2.1,2.1,2.2,2.3,3,4,5,6,8,8.1,8.2,10};
             for (int i = 0; i < sample.Length; i++)

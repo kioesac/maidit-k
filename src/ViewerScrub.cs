@@ -31,6 +31,7 @@ public static class ViewerScrub
         public bool videoFillsWindow;
         public bool videoOnlyWhenRecording;
         public bool showSensors;
+        public bool avoidMines;
         public float exportEnd;
     }
 
@@ -45,14 +46,6 @@ public static class ViewerScrub
         public bool HasTouch;
     }
 
-    private struct Hit
-    {
-        public float Time;
-        public int Kind;
-    }
-
-    private const int Tap = 0, Hold = 1, Slide = 2, Touch = 3, Break = 4;
-
     private static string Handled;
     private static Request Wanted;
     private static bool Active;
@@ -61,7 +54,9 @@ public static class ViewerScrub
     private static string Loaded;
     private static string Header;
     private static readonly List<Point> Points = new List<Point>();
-    private static readonly List<Hit> Hits = new List<Hit>();
+
+    // The thread that receives requests waited for the next picture in an empty loop, which kept one processor core busy.
+    public static void Wait() { System.Threading.Thread.Sleep(1); }
 
     // Called every frame. True means that nothing is left to do for the app's own handler.
     public static bool Handle(ref string waiting)
@@ -99,7 +94,7 @@ public static class ViewerScrub
             ViewerBackground.EndScrub();
         }
         if (wanted.control == Record) ViewerExport.Range(wanted.startTime, wanted.exportEnd);
-        if (wanted.control == Start || wanted.control == OpStart || wanted.control == Record) ViewerSensors.Show(wanted.showSensors, wanted.jsonPath);
+        if (wanted.control == Start || wanted.control == OpStart || wanted.control == Record) Prepare(wanted);
         return false;
     }
 
@@ -114,8 +109,7 @@ public static class ViewerScrub
         // Every frame goes its share of the way that is left, so the last one is exactly at the wanted position.
         Shown = Left > Time.unscaledDeltaTime ? Mathf.Lerp(Shown, Wanted.startTime, Time.unscaledDeltaTime / Left) : Wanted.startTime;
         Left -= Time.unscaledDeltaTime;
-        Load(Wanted.jsonPath);
-        ViewerSensors.Show(Wanted.showSensors, Wanted.jsonPath);
+        Prepare(Wanted);
         if (!Active) EndPlay();
         JsonDataLoader loader = Find<JsonDataLoader>("DataLoader");
         ObjectCounter counter = Find<ObjectCounter>("ObjectCounter");
@@ -129,7 +123,7 @@ public static class ViewerScrub
         string[] visible = Points.Where(p => clock.AudioTime <= p.End && clock.AudioTime >= Appears(p, loader)).Select(p => p.Json).ToArray();
         if (visible.Length > 0) loader.LoadJson(Header + string.Join(",", visible) + "]}", float.MinValue);
         Settle(loader.notes.transform, clock);
-        Count(counter, clock.AudioTime);
+        ViewerAutoplay.CountAt(counter, clock.AudioTime);
         ViewerBackground.Scrub(Path.GetDirectoryName(Wanted.jsonPath), Wanted.startTime, Wanted.backgroundCover, Wanted.backgroundCoverOutside, Wanted.videoFillsWindow, !Active);
         Active = true;
     }
@@ -139,8 +133,15 @@ public static class ViewerScrub
         return GameObject.Find(name).GetComponent<T>();
     }
 
+    private static void Prepare(Request request)
+    {
+        Load(request.jsonPath);
+        ViewerAutoplay.Avoids = request.avoidMines;
+        ViewerSensors.Show(request.showSensors);
+    }
+
     // The editor only rewrites the file when the chart changed.
-    private static void Load(string path)
+    public static void Load(string path)
     {
         FileInfo file = new FileInfo(path);
         string version = path + "|" + file.LastWriteTimeUtc.Ticks + "|" + file.Length;
@@ -148,7 +149,7 @@ public static class ViewerScrub
         JObject chart = JObject.Parse(File.ReadAllText(path));
         Loaded = null;
         Points.Clear();
-        Hits.Clear();
+        ViewerAutoplay.Read(chart);
         foreach (JToken timing in chart["timingList"])
         {
             if (!timing["noteList"].HasValues) continue;
@@ -156,24 +157,24 @@ public static class ViewerScrub
             foreach (JToken note in timing["noteList"])
             {
                 int type = (int)note["noteType"];
-                bool isBreak = (bool)note["isBreak"];
+                bool onTouch = (string)note["touchArea"] != " ";
+                float length = type == 2 || type == 4 ? (float)note["holdTime"] : 0;
                 // The same order as SimaiNoteType: tap, slide, hold, touch, touch hold.
                 point.HasTap |= type == 0;
                 point.HasLong |= type == 1 || type == 2;
                 point.HasTouch |= type > 2;
-                if (type == 1)
+                if (type != 1 || !(bool)note["isSlideNoHead"])
                 {
-                    float end = (float)note["slideStartTime"] + (float)note["slideTime"];
-                    bool touch = (string)note["touchArea"] != " ";
-                    if (!(bool)note["isSlideNoHead"])
-                    {
-                        AddHit(point, point.Time + (touch ? 0.05f : 0), isBreak ? Break : touch ? Touch : Tap);
-                        point.HasTouch |= touch;
-                    }
-                    AddHit(point, end, (bool)note["isSlideBreak"] ? Break : Slide);
+                    MajdataAutoplay.Mine mine = !(bool)note["isMine"] ? null
+                        : ViewerAutoplay.Plan.Find(point.Time, MajdataSlidePath.SensorOf(MajdataSlidePath.PlaceText((char)note["touchArea"], (int)note["startPosition"])), length);
+                    bool touch = type == 3 || type == 1 && onTouch;
+                    point.HasTouch |= touch;
+                    AddHit(point, timing, point.Time + length + (touch ? 0.05f : 0), mine == null && (bool)note["isBreak"] ? ViewerAutoplay.Break
+                        : touch ? ViewerAutoplay.Touch : type == 2 || type == 4 ? ViewerAutoplay.Hold : ViewerAutoplay.Tap, mine);
                 }
-                else if (type == 3) AddHit(point, point.Time + 0.05f, isBreak ? Break : Touch);
-                else AddHit(point, point.Time + (float)note["holdTime"], isBreak ? Break : type == 0 ? Tap : Hold);
+                if (type != 1) continue;
+                MajdataAutoplay.Mine slide = !(bool)note["isSlideMine"] ? null : ViewerAutoplay.Plan.FindPath((double)note["slideStartTime"], (string)note["noteContent"]);
+                AddHit(point, timing, (float)note["slideStartTime"] + (float)note["slideTime"], slide == null && (bool)note["isSlideBreak"] ? ViewerAutoplay.Break : ViewerAutoplay.Slide, slide);
             }
             // Room for rounding; Settle drops what has ended.
             point.End += 0.01f;
@@ -186,9 +187,9 @@ public static class ViewerScrub
         Loaded = version;
     }
 
-    private static void AddHit(Point point, float time, int kind)
+    private static void AddHit(Point point, JToken timing, float time, int kind, MajdataAutoplay.Mine mine)
     {
-        Hits.Add(new Hit { Time = time, Kind = kind });
+        ViewerAutoplay.Add((double)timing["time"], time, kind, mine);
         point.End = Mathf.Max(point.End, time);
     }
 
@@ -273,7 +274,7 @@ public static class ViewerScrub
         // Ended notes would play their hit effect.
         foreach (NoteDrop path in paths)
         {
-            if (time - path.time <= ((NoteLongDrop)path).LastFor) continue;
+            if (time - path.time <= ((NoteLongDrop)path).LastFor || MajdataMineRuntime.Stays(path, time)) continue;
             SlideDrop slide = path as SlideDrop;
             if (slide != null) UnityEngine.Object.DestroyImmediate(slide.star_slide);
             Remove(path);
@@ -324,6 +325,7 @@ public static class ViewerScrub
                 now = Mathf.Min(time, end - 0.01f * arrow);
             }
             UpdateAt(now, path, clock);
+            if (slide != null && time > slide.time + slide.LastFor) UnityEngine.Object.DestroyImmediate(slide.star_slide);
         }
         foreach (EachLineDrop line in notes.GetComponentsInChildren<EachLineDrop>())
         {
@@ -343,25 +345,5 @@ public static class ViewerScrub
     {
         float since = speed > 0 ? time - star.time + 6.075f / speed : Mathf.Max(time, 0);
         star.transform.rotation = Quaternion.Euler(0, 0, degrees * since % 360);
-    }
-
-    private static void Count(ObjectCounter counter, float time)
-    {
-        int[] sums = new int[5], counts = new int[5];
-        foreach (Hit hit in Hits)
-        {
-            sums[hit.Kind]++;
-            if (time > hit.Time) counts[hit.Kind]++;
-        }
-        counter.tapSum = sums[Tap];
-        counter.holdSum = sums[Hold];
-        counter.slideSum = sums[Slide];
-        counter.touchSum = sums[Touch];
-        counter.breakSum = sums[Break];
-        counter.tapCount = counts[Tap];
-        counter.holdCount = counts[Hold];
-        counter.slideCount = counts[Slide];
-        counter.touchCount = counts[Touch];
-        counter.breakCount = counts[Break];
     }
 }

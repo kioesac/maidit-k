@@ -49,10 +49,18 @@ public static class ViewerIdle
         if (Clock.isStart || moving) Wake();
         else if (!Resting && Time.realtimeSinceStartup - Moved > RestAfter)
         {
+            if (Glows()) { Moved = Time.realtimeSinceStartup; return; }
             Resting = true;
             // Six pictures a second, but 60 looks for a new request. Waiting for the screen would keep the processor busy.
             Pace(0, 60, 10);
         }
+    }
+
+    // Held notes and breaks go on glowing in a paused play.
+    private static bool Glows()
+    {
+        GameObject notes = GameObject.Find("Notes");
+        return notes.GetComponentInChildren<ParticleSystem>() != null || notes.GetComponentsInChildren<Animator>().Any(shine => shine.enabled);
     }
 
     private static void Wake()

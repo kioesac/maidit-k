@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Connects the editor window to the added features: scrolling the viewer, the syntax check and mine marks.
+// Connects the editor window to the added features: scrolling the viewer, the syntax check, mine marks and the mine check.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -13,9 +13,11 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Newtonsoft.Json;
 using Un4seen.Bass;
@@ -61,6 +63,9 @@ public static class MajdataEditorHooks
         MenuItem syntaxItem = new MenuItem();
         syntaxItem.Click += (sender, e) => ShowSyntax(editor, box);
         tools.Items.Add(syntaxItem);
+        MenuItem minesItem = new MenuItem();
+        minesItem.Click += (sender, e) => ShowMines(editor, box);
+        tools.Items.Add(minesItem);
 
         TextBox offset = (TextBox)editor.FindName("OffsetTextBox");
         Label errors = new Label {
@@ -88,10 +93,11 @@ public static class MajdataEditorHooks
         Action translate = () => {
             mineItem.Header = MajdataText.Get("ToggleMine");
             syntaxItem.Header = MajdataText.Get("SyntaxCheck");
+            minesItem.Header = MajdataText.Get("MineCheck");
         };
         // The language can change while the program runs.
         edit.SubmenuOpened += (sender, e) => translate();
-        tools.SubmenuOpened += (sender, e) => { translate(); syntaxItem.IsEnabled = muri.IsEnabled; };
+        tools.SubmenuOpened += (sender, e) => { translate(); syntaxItem.IsEnabled = minesItem.IsEnabled = muri.IsEnabled; };
         translate();
 
         new Thread(() => Send(editor)) { IsBackground = true }.Start();
@@ -111,13 +117,30 @@ public static class MajdataEditorHooks
 
     private static void ShowSyntax(Window editor, RichTextBox box)
     {
-        MajdataSyntaxWindow.Show(editor, () => ChartText(editor), MajdataText.Language, (start, length) => {
-            TextPointer from = At(box, start);
-            box.Selection.Select(from, At(box, start + length));
-            box.ScrollToVerticalOffset(box.VerticalOffset + from.GetCharacterRect(LogicalDirection.Forward).Top - box.ActualHeight / 2);
-            editor.Activate();
-            box.Focus();
-        });
+        MajdataSyntaxWindow.Show(editor, () => ChartText(editor), MajdataText.Language, (start, length) => Select(editor, box, start, length));
+    }
+
+    private static void ShowMines(Window editor, RichTextBox box)
+    {
+        List<MajdataSyntaxWindow.Row> rows = new List<MajdataSyntaxWindow.Row>();
+        MajdataSyntaxWindow.Show(editor, MajdataText.All("MineCheck"), MajdataText.All("MineNone"), MajdataText.All("MineFound"), () => {
+            // The chart must not be read again while its sounds play.
+            if (!(bool)Get(editor, "isPlaying"))
+            {
+                Read(editor);
+                rows = MajdataMineCheck.Rows(ChartText(editor), MajdataMineCheck.Plan(editor));
+            }
+            return rows;
+        }, MajdataText.Language, (start, length) => Select(editor, box, start, length));
+    }
+
+    private static void Select(Window editor, RichTextBox box, int start, int length)
+    {
+        TextPointer from = At(box, start);
+        box.Selection.Select(from, At(box, start + length));
+        box.ScrollToVerticalOffset(box.VerticalOffset + from.GetCharacterRect(LogicalDirection.Forward).Top - box.ActualHeight / 2);
+        editor.Activate();
+        box.Focus();
     }
 
     // Finds the place after a number of characters, counted like the chart text.
@@ -134,6 +157,34 @@ public static class MajdataEditorHooks
         return start.GetPositionAtOffset(low).GetInsertionPosition(LogicalDirection.Forward);
     }
 
+    private static string Text, BeforeCaret;
+    private static TextPointer Caret;
+
+    // Majdata reads the whole text up to four times for every step of the cursor. It only changes together with this event,
+    // which reaches the class before the window's own handlers.
+    static MajdataEditorHooks()
+    {
+        EventManager.RegisterClassHandler(typeof(RichTextBox), TextBoxBase.TextChangedEvent, new TextChangedEventHandler((sender, e) => { Text = null; Caret = null; }));
+    }
+
+    private static string Read(TextPointer from, TextPointer to) { return new TextRange(from, to).Text.Replace("\r", ""); }
+
+    public static string RawText(RichTextBox box) { return Text ?? (Text = Read(box.Document.ContentStart, box.Document.ContentEnd)); }
+
+    private static string TextBeforeCaret(RichTextBox box)
+    {
+        if (Caret == null || Caret.CompareTo(box.CaretPosition) != 0)
+        {
+            Caret = box.CaretPosition;
+            BeforeCaret = Read(box.Document.ContentStart, Caret);
+        }
+        return BeforeCaret;
+    }
+
+    public static long CaretIndex(RichTextBox box) { return TextBeforeCaret(box).Length; }
+
+    public static int CaretLine(RichTextBox box) { return TextBeforeCaret(box).Count(letter => letter == '\n') + 1; }
+
     private static object[] Drawn;
 
     // One scroll step draws the bar once for the cursor and once for the music, often with nothing new in between.
@@ -146,6 +197,14 @@ public static class MajdataEditorHooks
         if (Drawn != null && Drawn.SequenceEqual(state)) return true;
         Drawn = state;
         return false;
+    }
+
+    private static WriteableBitmap Spectrum;
+
+    // The spectrum made a new picture for every drawing.
+    public static WriteableBitmap SpectrumPicture(int width, int height, double dpiX, double dpiY, PixelFormat format, BitmapPalette palette)
+    {
+        return Spectrum ?? (Spectrum = new WriteableBitmap(width, height, dpiX, dpiY, format, palette));
     }
 
     // Called after every move of the music position. Waiting for the current action skips the half-open chart while a file loads.
@@ -169,7 +228,7 @@ public static class MajdataEditorHooks
                 { "smoothSlideAnime", Get(setting, "SmoothSlideAnime") }, { "comboStatusType", Get(setting, "comboStatusType") },
                 { "backgroundCover", Get(setting, "backgroundCover") }, { "backgroundCoverOutside", Get(setting, "backgroundCoverOutside") },
                 { "videoFillsWindow", Get(setting, "videoFillsWindow") }, { "videoOnlyWhenRecording", Get(setting, "videoOnlyWhenRecording") },
-                { "showSensors", Get(setting, "showSensors") } }));
+                { "showSensors", Get(setting, "showSensors") }, { "avoidMines", Get(setting, "avoidMines") } }));
             // The next start must first clear the viewer, exactly as it does after playing.
             SetState(editor, Playing);
             Signal.Set();
@@ -201,12 +260,19 @@ public static class MajdataEditorHooks
         Set(editor, "lastEditorState", Enum.ToObject(editor.GetType().GetField("lastEditorState", Any).FieldType, state));
     }
 
+    // Reads the chart in the text box into the lists of the editor.
+    private static Type Read(Window editor)
+    {
+        Type process = editor.GetType().Assembly.GetType("MajdataEdit.SimaiProcess");
+        process.GetMethod("Serialize", new[] { typeof(string), typeof(long) }).Invoke(null, new object[] { ChartText(editor), 0L });
+        return process;
+    }
+
     private static bool WriteChart(Window editor, string path)
     {
         Assembly assembly = editor.GetType().Assembly;
-        Type process = assembly.GetType("MajdataEdit.SimaiProcess");
+        Type process = Read(editor);
         int difficulty = (int)Get(editor, "selectedDifficulty");
-        process.GetMethod("Serialize", new[] { typeof(string), typeof(long) }).Invoke(null, new object[] { ChartText(editor), 0L });
         object chart = Activator.CreateInstance(assembly.GetType("MajdataEdit.Majson"), true);
         IList timings = (IList)Get(chart, "timingList");
         foreach (object timing in (IEnumerable)process.GetField("notelist", Any).GetValue(null))
@@ -265,5 +331,48 @@ public static class MajdataEditorHooks
     public static void BeforeRequest()
     {
         lock (Sending) Interlocked.Exchange(ref Pending, null);
+    }
+}
+
+// Majdata reads the whole chart again for every step of the cursor, only to find the time at the cursor.
+public static class MajdataLastChart
+{
+    private static string Text;
+    private static float First;
+    private static object Notes, Timings;
+    // From which character on the chart is at which time.
+    private static readonly List<int> Places = new List<int>();
+    private static readonly List<double> Times = new List<double>();
+
+    // True when the lists still belong to this text. Otherwise the app reads it and calls the other two methods.
+    public static bool Known(string text, long position, float first, object notes, object timings, out double time)
+    {
+        time = 0;
+        if (Text == null || notes != Notes || timings != Timings || first != First || text != Text)
+        {
+            Text = null;
+            Places.Clear();
+            Times.Clear();
+            return false;
+        }
+        int place = Places.BinarySearch((int)Math.Min(position, int.MaxValue));
+        if (place < 0) place = ~place - 1;
+        if (place >= 0) time = Times[place];
+        return true;
+    }
+
+    public static void Mark(int place, double time)
+    {
+        if (Times.Count > 0 && Times[Times.Count - 1] == time) return;
+        Places.Add(place);
+        Times.Add(time);
+    }
+
+    public static void Read(string text, float first, object notes, object timings)
+    {
+        Text = text;
+        First = first;
+        Notes = notes;
+        Timings = timings;
     }
 }

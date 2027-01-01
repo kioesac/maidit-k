@@ -1,4 +1,4 @@
-maidit-k v1.0.4 - PREVIEW BAR
+maidit-k v1.0.5 - PREVIEW BAR
 
 The audio waveform is muted gray, matching the reference screenshot's
 #888888 color at approximately 32% opacity. Note markers keep their own

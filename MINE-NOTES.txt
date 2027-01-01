@@ -1,4 +1,4 @@
-maidit-k v1.0.4 - MINE NOTES
+maidit-k v1.0.5 - MINE NOTES
 
 Start maidit-k.exe in this folder and use the normal chart editor.
 Add a lowercase m to a note to make it a mine.
@@ -31,15 +31,32 @@ Examples:
 A mine is never a break. b has no effect on it, so 1bm is the same as 1m.
 
 The editor shows mines in purple (#B46BFF) on the preview bar and sends
-mine flags to the viewer. The viewer uses purple mine sprites with normal
-visual hit effects, hold glow, touch effects, and slide completion
-judgments. Mine slide bars trace and disappear behind the moving star
-using the normal slide animation and smoothing setting. Answer ticks are
-retained; ordinary hit sounds are suppressed for mine parts.
+mine flags to the viewer. When the player follows a mine slide, its arrows
+disappear behind the moving star like those of a normal slide.
+Answer ticks are retained; ordinary hit sounds are suppressed for mine
+parts.
 
-This Majdata version provides autoplay preview. Mine avoidance/input
-judgment is not added. The existing autoplay combo/score counting stays
-in use, including counts for mines, as in the reference's preview mode.
+Autoplay avoids mines:
+  - An avoided mine fades out, without a hit effect.
+  - A mine goes off when its touch sensor is held within 0.05 seconds of
+    its time. MISS appears, the combo starts again at 0, and the score of
+    that mine is lost. "Show sensors" shows the held sensors.
+  - A mine hold goes off when anything touches it before its last 0.05
+    seconds. It lights up only while it is touched.
+  - A mine slide goes off when the player's hand follows it all the way.
+    Otherwise its star moves along, but the arrows stay until the end of
+    the slide or chain. Then both fade out.
+  - A tap or touch holds its sensor for 0.12 seconds. It lets go early
+    when a mine follows on the same sensor, and so does a hold that ends
+    there. A slide always goes all the way.
+  - There is no ALL PERFECT after a mine that goes off.
+
+The MIN line in the count list of the viewer shows the avoided mines and
+all mines. Mines count in ALL, but not in the lines of the other notes.
+Tools > Mine Check lists the mines that go off.
+
+Turn off "Autoplay avoids mines" in the editor settings to hit mines like
+other notes, with the normal hit effects.
 
 Reference:
   https://github.com/Susuy0725/web-mai-chart-x
@@ -52,6 +69,6 @@ Modified files: maidit-k v1.0.3 (2026-12-29) has new mine PNGs in Skin.
 They are Majdata's break note pictures and the break touch pictures of
 maidit-k in other colors. Mine.png (the guide) and Hold_Mine_End.png are
 the Web Mai Chart X originals, recolored to purple. hold_mine_on.png is
-an unchanged original.
+an unchanged original. mine_miss.png is new in v1.0.5.
 
 Source and rebuild instructions are in src/README.md.

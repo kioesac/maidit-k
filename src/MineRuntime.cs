@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Mine note and break touch support for the supplied MajdataView build.
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
@@ -11,6 +12,8 @@ public static class MajdataMineRuntime
     private sealed class MineState
     {
         public bool IsBreak;
+        // Null for a break touch.
+        public MajdataAutoplay.Mine Mine;
         public bool Completed;
     }
 
@@ -38,11 +41,48 @@ public static class MajdataMineRuntime
         return sprite;
     }
 
-    private static void Register(NoteDrop drop, bool isBreak)
+    private static void Register(NoteDrop drop, bool isBreak, MajdataAutoplay.Mine mine = null)
     {
-        MineState state = new MineState { IsBreak = isBreak };
+        MineState state = new MineState { IsBreak = isBreak, Mine = mine };
         States.Remove(drop);
         States.Add(drop, state);
+    }
+
+    // The slide whose parts are built next.
+    private static MajdataAutoplay.Mine Building;
+
+    public static void StartPath(double start, string note) { Building = ViewerAutoplay.Plan == null ? null : ViewerAutoplay.Plan.FindPath(start, note); }
+
+    private static MajdataAutoplay.Mine Find(NoteDrop drop)
+    {
+        TapDrop tap = drop as TapDrop;
+        StarDrop star = drop as StarDrop;
+        HoldDrop hold = drop as HoldDrop;
+        TouchDrop touch = drop as TouchDrop;
+        TouchHoldDrop touchHold = drop as TouchHoldDrop;
+        string place = touch != null ? MajdataSlidePath.PlaceText(touch.areaPosition, touch.startPosition)
+            : touchHold != null ? MajdataSlidePath.PlaceText(touchHold.areaPosition, touchHold.startPosition)
+            : (tap != null ? tap.startPosition : star != null ? star.startPosition : hold.startPosition).ToString();
+        return ViewerAutoplay.Plan == null ? null : ViewerAutoplay.Plan.Find(drop.time, MajdataSlidePath.SensorOf(place), hold != null ? hold.LastFor : touchHold != null ? touchHold.LastFor : 0);
+    }
+
+    // What the red text says about a note that cannot be shown. The original texts are Chinese and Japanese.
+    public static string Problem(Exception error)
+    {
+        if (error.GetType() != typeof(Exception)) return "this note cannot be read";
+        string first = error.Message.Split('\n')[0];
+        switch (first)
+        {
+            case "-星星至少隔开一键": return "\"-\" needs at least one button between its start and its end";
+            case "^星星不合法": return "\"^\" cannot end on its start button or opposite it";
+            case "v星星不合法": return "\"v\" cannot end opposite its start";
+            case "s星星尾部错误": case "z星星尾部错误": case "w星星尾部错误": return "\"" + first[0] + "\" must end opposite its start";
+            case "V星星终点不合法": return "\"V\" cannot end on this button after this turn";
+            case "V星星拐点只能隔开一键": return "\"V\" must turn two buttons away from its start";
+            case "组合星星有错误":
+                return error.Message.Contains("wSLIDE") ? "a slide chain is missing its length or a shape" : "a slide chain needs one length at its end, or one for each part";
+        }
+        return first;
     }
 
     public static void Configure(NoteDrop drop, object note)
@@ -52,7 +92,7 @@ public static class MajdataMineRuntime
             if (Flag(note, "isBreak")) ConfigureBreakTouch(drop);
             return;
         }
-        Register(drop, false);
+        Register(drop, false, Find(drop));
         TapDrop tap = drop as TapDrop;
         if (tap != null)
         {
@@ -70,6 +110,8 @@ public static class MajdataMineRuntime
             hold.isBreak = hold.isEX = false;
             // Select the guide/end sprites without the normal each-note appearance.
             hold.isEach = true;
+            // A mine only lights up while it is touched, which AfterUpdate does.
+            if (ViewerAutoplay.Avoids) hold.HoldShine = null;
             return;
         }
         TouchDrop touch = drop as TouchDrop;
@@ -114,14 +156,14 @@ public static class MajdataMineRuntime
     {
         if (Flag(note, "isMine"))
         {
-            Register(head, false);
+            Register(head, false, head.isNoHead ? null : Find(head));
             head.tapSpr = head.eachSpr = head.breakSpr = Skin("star_mine");
             head.tapSpr_Double = head.eachSpr_Double = head.breakSpr_Double = Skin("star_mine_double");
             head.eachLine = head.breakLine = Skin("Mine");
             head.isBreak = head.isEX = head.isEach = false;
         }
         if (!Flag(note, "isSlideMine")) return;
-        Register(path, false);
+        Register(path, false, Building);
         SlideDrop slide = path as SlideDrop;
         if (slide != null)
         {
@@ -144,11 +186,6 @@ public static class MajdataMineRuntime
         return (T)target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(target);
     }
 
-    private static void PlayHit(int position)
-    {
-        GameObject.Find("NoteEffects").GetComponent<NoteEffectManager>().PlayEffect(position, false);
-    }
-
     private static void PlayTouchEffect(NoteDrop drop, GameObject tapEffect, bool isFirework)
     {
         UnityEngine.Object.Instantiate(tapEffect, drop.transform.position, drop.transform.rotation);
@@ -156,6 +193,14 @@ public static class MajdataMineRuntime
         GameObject firework = GameObject.Find("FireworkEffect");
         firework.GetComponent<Animator>().SetTrigger("Fire");
         firework.transform.position = drop.transform.position;
+    }
+
+    // Majdata has no hit effect for slides, only a result text. A mine goes off like a touch.
+    private static void PlaySlideEffect(GameObject star)
+    {
+        if (!ViewerAutoplay.Avoids) return;
+        GameObject effect = GameObject.Find("DataLoader").GetComponent<JsonDataLoader>().touchPrefab.GetComponent<TouchDrop>().tapEffect;
+        UnityEngine.Object.Instantiate(effect, star.transform.position, Quaternion.identity);
     }
 
     // All moving stars share one layer, so overlapping ones cover each other at random; follow the order of
@@ -189,16 +234,82 @@ public static class MajdataMineRuntime
         if (hold != null) Private<SpriteRenderer>(hold, "holdEndRender").sprite = Skin("Hold_Mine_End");
     }
 
-    private static void Count(MineState state, string normal)
+    private static void Count(MineState state, int kind)
     {
         if (state.Completed) return;
         state.Completed = true;
         ObjectCounter counter = GameObject.Find("ObjectCounter").GetComponent<ObjectCounter>();
         if (state.IsBreak) counter.breakCount++;
-        else if (normal == "hold" || normal == "touchhold") counter.holdCount++;
-        else if (normal == "slide") counter.slideCount++;
-        else if (normal == "touch") counter.touchCount++;
-        else counter.tapCount++;
+        else
+        {
+            if (kind == ViewerAutoplay.Hold) counter.holdCount++;
+            else if (kind == ViewerAutoplay.Slide) counter.slideCount++;
+            else if (kind == ViewerAutoplay.Touch) counter.touchCount++;
+            else counter.tapCount++;
+            ViewerAutoplay.Passed(kind);
+        }
+    }
+
+    // The end of a mine or a break touch at a place in the picture. Nothing happens to a mine that the player avoids.
+    private static void End(MineState state, int kind, float time, Vector3 place, GameObject picture, Action hit)
+    {
+        bool isMine = !state.IsBreak && ViewerAutoplay.Avoids, missed = ViewerAutoplay.IsHit(state.Mine);
+        if (!isMine || missed) hit();
+        if (missed)
+        {
+            ViewerAutoplay.Missed(time);
+            GameObject text = new GameObject("Miss");
+            text.transform.SetParent(GameObject.Find("Notes").transform);
+            // Next to a button, where Majdata has its own result texts.
+            text.transform.position = Vector3.ClampMagnitude(place, 3.92f);
+            SpriteRenderer sprite = text.AddComponent<SpriteRenderer>();
+            sprite.sprite = Skin("mine_miss");
+            sprite.sortingLayerName = "Effect";
+            sprite.sortingOrder = 34;
+            ViewerFade.Add(text, 0.45f);
+        }
+        else Count(state, kind);
+        if (isMine && !missed) ViewerFade.Add(picture);
+        else UnityEngine.Object.Destroy(picture);
+    }
+
+    // The hit effect of a mine tap or hold. PlayEffect would add the text for a perfect hit.
+    private static void PlayHit(MineState state, int position)
+    {
+        NoteEffectManager effects = GameObject.Find("NoteEffects").GetComponent<NoteEffectManager>();
+        if (!ViewerAutoplay.Avoids) { effects.PlayEffect(position, false); return; }
+        Private<GameObject[]>(effects, "tapEffects")[position - 1].SetActive(true);
+        Private<Animator[]>(effects, "tapAnimators")[position - 1].SetTrigger("tap");
+    }
+
+    // Nobody follows a mine slide that the player avoids, so its arrows stay.
+    private static bool IsAvoided(MineState state) { return ViewerAutoplay.Avoids && !ViewerAutoplay.IsHit(state.Mine); }
+
+    private static void ShowArrows(NoteDrop path) { foreach (Transform arrow in path.transform) arrow.gameObject.SetActive(true); }
+
+    // The first parts of a chain wait for its last one.
+    public static bool Stays(NoteDrop drop, float time)
+    {
+        MineState state;
+        SlideDrop slide = drop as SlideDrop;
+        return slide != null && !slide.isGroupPartEnd && States.TryGetValue(drop, out state) && IsAvoided(state) && state.Mine != null && time <= (float)state.Mine.End;
+    }
+
+    // A mine hold is only lit while the player touches it.
+    public static void AfterUpdate(NoteDrop drop)
+    {
+        MineState state;
+        if (!ViewerAutoplay.Avoids || !States.TryGetValue(drop, out state) || state.IsBreak) return;
+        if (drop is SlideDrop || drop is WifiDrop)
+        {
+            if (IsAvoided(state)) ShowArrows(drop);
+            return;
+        }
+        bool touched = state.Mine != null && Clock.AudioTime >= drop.time && ViewerAutoplay.Plan.Held(Clock.AudioTime, true)[state.Mine.Places[0].Sensor];
+        HoldDrop hold = drop as HoldDrop;
+        TouchHoldDrop touchHold = drop as TouchHoldDrop;
+        if (hold != null) Private<SpriteRenderer>(hold, "spriteRenderer").sprite = Skin(touched ? "hold_mine_on" : "hold_mine", true);
+        if (!touched) (hold != null ? hold.holdEffect : touchHold.holdEffect).SetActive(false);
     }
 
     // Notes switch their guide on while they are still small in the middle. After a start or a scroll into
@@ -237,24 +348,20 @@ public static class MajdataMineRuntime
         if (tap != null || star != null)
         {
             if (elapsed <= 0) return false;
-            if (star == null || !star.isNoHead)
-            {
-                PlayHit(star == null ? tap.startPosition : star.startPosition);
-                Count(state, "tap");
-            }
             if (star != null && !star.slide.activeSelf) star.slide.SetActive(true);
             UnityEngine.Object.Destroy(tap != null ? tap.tapLine : star.tapLine);
-            UnityEngine.Object.Destroy(drop.gameObject);
+            UnityEngine.Object.Destroy(drop);
+            if (star != null && star.isNoHead) UnityEngine.Object.Destroy(drop.gameObject);
+            else End(state, ViewerAutoplay.Tap, drop.time, drop.transform.position, drop.gameObject, () => PlayHit(state, star == null ? tap.startPosition : star.startPosition));
             return true;
         }
         if (hold != null)
         {
             if (elapsed <= hold.LastFor) return false;
-            PlayHit(hold.startPosition);
-            Count(state, "hold");
             UnityEngine.Object.Destroy(hold.tapLine);
             UnityEngine.Object.Destroy(hold.holdEffect);
-            UnityEngine.Object.Destroy(hold.gameObject);
+            UnityEngine.Object.Destroy(hold);
+            End(state, ViewerAutoplay.Hold, hold.time + hold.LastFor, hold.transform.position, hold.gameObject, () => PlayHit(state, hold.startPosition));
             return true;
         }
         TouchDrop touch = drop as TouchDrop;
@@ -264,19 +371,17 @@ public static class MajdataMineRuntime
             // A seek can skip the brief registration window entirely.
             if (Private<bool>(touch, "isStarted"))
                 Private<MultTouchHandler>(touch, "multTouchHandler").cancelTouch(touch);
-            PlayTouchEffect(touch, touch.tapEffect, touch.isFirework);
-            Count(state, "touch");
-            UnityEngine.Object.Destroy(touch.gameObject);
+            UnityEngine.Object.Destroy(touch);
+            End(state, ViewerAutoplay.Touch, touch.time + 0.05f, touch.transform.position, touch.gameObject, () => PlayTouchEffect(touch, touch.tapEffect, touch.isFirework));
             return true;
         }
         TouchHoldDrop touchHold = drop as TouchHoldDrop;
         if (touchHold != null)
         {
             if (elapsed <= touchHold.LastFor) return false;
-            PlayTouchEffect(touchHold, touchHold.tapEffect, touchHold.isFirework);
-            Count(state, "touchhold");
             UnityEngine.Object.Destroy(touchHold.holdEffect);
-            UnityEngine.Object.Destroy(touchHold.gameObject);
+            UnityEngine.Object.Destroy(touchHold);
+            End(state, ViewerAutoplay.Hold, touchHold.time + touchHold.LastFor, touchHold.transform.position, touchHold.gameObject, () => PlayTouchEffect(touchHold, touchHold.tapEffect, touchHold.isFirework));
             return true;
         }
         SlideDrop slide = drop as SlideDrop;
@@ -287,13 +392,26 @@ public static class MajdataMineRuntime
             float finish = drop.time + longNote.LastFor;
             if (Clock.AudioTime <= finish) return false;
             bool last = slide != null ? slide.isGroupPartEnd : wifi.isGroupPartEnd;
-            if (last) Count(state, "slide");
             GameObject slideOk = Private<GameObject>(drop, "slideOK");
-            if (last) slideOk.SetActive(true);
+            if (last && !ViewerAutoplay.Avoids) slideOk.SetActive(true);
             else UnityEngine.Object.Destroy(slideOk);
-            if (slide != null) UnityEngine.Object.Destroy(slide.star_slide);
-            else foreach (GameObject movingStar in Private<GameObject[]>(wifi, "star_slide")) UnityEngine.Object.Destroy(movingStar);
-            UnityEngine.Object.Destroy(drop.gameObject);
+            // The star in the middle of a wifi is the second one.
+            GameObject[] stars = slide != null ? new[] { slide.star_slide } : Private<GameObject[]>(wifi, "star_slide");
+            GameObject middle = stars[stars.Length / 2];
+            if (Stays(drop, Clock.AudioTime))
+            {
+                UnityEngine.Object.Destroy(middle);
+                return true;
+            }
+            if (last) End(state, ViewerAutoplay.Slide, finish, middle.transform.position, middle, () => PlaySlideEffect(middle));
+            else UnityEngine.Object.Destroy(middle);
+            foreach (GameObject other in stars) if (other != middle) UnityEngine.Object.Destroy(other);
+            if (IsAvoided(state))
+            {
+                UnityEngine.Object.Destroy(drop);
+                ViewerFade.Add(drop.gameObject);
+            }
+            else UnityEngine.Object.Destroy(drop.gameObject);
             return true;
         }
         return false;

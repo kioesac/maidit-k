@@ -36,6 +36,10 @@ public static class MajdataText
         { "ExportEndWrong", new[] { "结束时间必须晚于开始时间。", "The end time must be later than the start time.", "終了時間は開始時間より後にしてください。" } },
         { "ToggleMine", new[] { "设为地雷 / 取消地雷", "Make Mine / Undo Mine", "マインにする / 元に戻す" } },
         { "SyntaxCheck", new[] { "语法检查", "Syntax Check", "構文チェック" } },
+        { "MineCheck", new[] { "地雷检查", "Mine Check", "マインチェック" } },
+        { "MineNone", new[] { "玩家不会碰到任何地雷", "The player touches no mines", "プレイヤーが触れるマインはありません" } },
+        { "MineFound", new[] { "玩家会碰到 {0} 个地雷。双击或按 Enter 选中该处文本。", "Mines the player touches: {0}. Double-click or press Enter to select the text.", "プレイヤーが触れるマイン: {0}件。ダブルクリックかEnterでその部分を選択します。" } },
+        { "MineTouched", new[] { "第 {0} 行，{1}：{3} 会碰到地雷 {2}", "Line {0}, {1}: {3} touches the mine {2}", "{0} 行目、{1}: {3} がマイン {2} に触れます" } },
         { "ErrorCount", new[] { "错误: {0}", "Errors: {0}", "エラー: {0}" } },
         { "BgmTip", new[] { "此选项会影响BGM、录制模式启动音效、节拍提示音和AP音效", "Volume of the music, the record mode start sound, the clock count and the AP sound", "BGM、録画モードの開始音、クロック音、AP音の音量" } },
         { "AnswerTip", new[] { "此选项会影响正解音", "Volume of the answer sound", "アンサー音の音量" } },
@@ -49,6 +53,8 @@ public static class MajdataText
     };
 
     private static string Pick(string[] texts) { return texts[Language == "zh-CN" ? 0 : Language == "ja" ? 2 : 1]; }
+
+    public static string[] All(string key) { return Texts[key]; }
 
     public static string Get(string key) { return Pick(Texts[key]); }
 

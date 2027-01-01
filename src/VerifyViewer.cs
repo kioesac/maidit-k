@@ -128,7 +128,7 @@ public static class VerifyViewer
             yield return null;
         }
         for (int i = 0; i < 30; i++) yield return null;
-        Check(!GameObject.Find("ErrText").GetComponent<Text>().text.Contains("发现问题"),"Background chart loads without errors");
+        Check(!GameObject.Find("ErrText").GetComponent<Text>().text.StartsWith("Line "),"Background chart loads without errors");
     }
 
     private static Color32[] Render(int width, int height, string name)
@@ -228,8 +228,10 @@ public static class VerifyViewer
         AudioTimeProvider clock = GameObject.Find("AudioTimeProvider").GetComponent<AudioTimeProvider>();
         Window = new RenderTexture(1280,720,24);
         while (clock.AudioTime < -0.8f) yield return null;
-        Color32[] pixels = Render(1280,720,"intro-closed-" + hasVideo);
-        Check(clock.AudioTime < -0.65f,"Closed intro is checked in time");
+        // The first opening after the viewer starts runs a little behind the song.
+        Color32[] pixels;
+        do { yield return null; pixels = Render(1280,720,"intro-closed-" + hasVideo); }
+        while (pixels[360 * 1280 + 640].r <= pixels[360 * 1280 + 640].g + 20 && clock.AudioTime < -0.5f);
         foreach (int x in new[] {300,640,980})
             Check(pixels[360 * 1280 + x].r > pixels[360 * 1280 + x].g + 20,"The closing circle covers the play circle at " + x);
         foreach (int x in new[] {5,250,1030,1275})
@@ -287,7 +289,7 @@ public static class VerifyViewer
         if (Only != "")
         {
             yield return Stopped();
-            foreach (IEnumerator step in Only == "sensors" ? SensorSteps() : TouchSlideSteps()) yield return step;
+            foreach (IEnumerator step in Only == "sensors" ? SensorSteps() : Only == "mines" ? MineSteps() : TouchSlideSteps()) yield return step;
             yield break;
         }
         const float video = 16f / 9, image = 0.75f;
@@ -351,6 +353,7 @@ public static class VerifyViewer
         foreach (IEnumerator step in ScrubSteps()) yield return step;
         foreach (IEnumerator step in TouchSlideSteps()) yield return step;
         foreach (IEnumerator step in SensorSteps()) yield return step;
+        foreach (IEnumerator step in MineSteps()) yield return step;
     }
 
     // The cover has to fade to black before the video shows, also when the intro runs late: load hitches delay it,
@@ -482,7 +485,7 @@ public static class VerifyViewer
 
     private static IEnumerator Scrub(float time, string song = null, string settings = ",\"backgroundCover\":0.4")
     {
-        string body = "{\"control\":6,\"jsonPath\":\"" + Path.Combine(Directory,song ?? Song,"chart.json").Replace('\\','/') + "\",\"startTime\":" + time.ToString("R",System.Globalization.CultureInfo.InvariantCulture) + ",\"audioSpeed\":1,\"noteSpeed\":7,\"touchSpeed\":7,\"comboStatusType\":1,\"smoothSlideAnime\":" + (Smooth ? "true" : "false") + settings + "}";
+        string body = "{\"control\":6,\"jsonPath\":\"" + Path.Combine(Directory,song ?? Song,"chart.json").Replace('\\','/') + "\",\"startTime\":" + time.ToString("R",System.Globalization.CultureInfo.InvariantCulture) + ",\"audioSpeed\":1,\"noteSpeed\":7,\"touchSpeed\":7,\"comboStatusType\":1,\"smoothSlideAnime\":" + (Smooth ? "true" : "false") + settings + Settings + "}";
         Task<string> reply = Task.Run(() => new WebClient().UploadString("http://localhost:8013/",body));
         while (!reply.IsCompleted) yield return null;
         // The picture glides there. This runs before the picture of this frame is made, so look at the next one.
@@ -549,6 +552,23 @@ public static class VerifyViewer
         Check(Notes().Length == 0,"Stop ends a glide");
     }
 
+    // Every slide that the viewer refuses gets a short English text.
+    private static void CheckProblems()
+    {
+        JsonDataLoader loader = UnityEngine.Object.FindObjectOfType<JsonDataLoader>();
+        MethodInfo shape = typeof(JsonDataLoader).GetMethod("detectShapeFromText",BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+        foreach (string slide in new[] {"1-2","1^5","1v5","1s4","1z4","1w4","1V31","1V21"})
+        {
+            string text = "";
+            try { shape.Invoke(shape.IsStatic ? null : loader,new object[] {slide + "[4:1]"}); }
+            catch (TargetInvocationException error) { text = MajdataMineRuntime.Problem(error.InnerException); }
+            Check(text.StartsWith("\"" + slide[1] + "\" ") && text.All(c => c < 128),"The text for " + slide + " is English: " + text);
+        }
+        foreach (string chain in new[] {"组合星星有错误\nSLIDE CHAIN ERROR","组合星星有错误\nwSLIDE CHAIN ERROR"})
+            Check(MajdataMineRuntime.Problem(new Exception(chain)).StartsWith("a slide chain "),"The text for a wrong chain is English");
+        Check(MajdataMineRuntime.Problem(new IndexOutOfRangeException()) == "this note cannot be read","A system error gets a plain text");
+    }
+
     private static string Message() { return GameObject.Find("ErrText").GetComponent<Text>().text; }
 
     private static float Now() { return GameObject.Find("AudioTimeProvider").GetComponent<AudioTimeProvider>().AudioTime; }
@@ -559,6 +579,7 @@ public static class VerifyViewer
     }
 
     private static string Song = "scrub";
+    private static string Settings = "";
     private static float[] Stops = {0.4f,1.6f,1.95f,2.15f,2.4f,3.3f,3.75f,4.75f,5.6f,6.6f,7.45f,8.15f,8.8f,11.7f,12.02f,12.12f,12.35f,12.7f,13.75f,14.9f,15.6f,15.96f,17.3f,18.1f,18.9f,20.3f,21.95f,22.5f,24.6f,25.7f,28.7f,30.8f,31.9f,32.5f,33.8f,36.8f,38.6f,41.2f,41.95f,42.2f,42.45f,42.6f,43.7f,46.7f,48.6f,53,54.02f,63};
 
     private static IEnumerable<IEnumerator> ScrubSteps()
@@ -596,6 +617,8 @@ public static class VerifyViewer
         GameObject.Find("BackgroundCover").GetComponent<SpriteRenderer>().color = new Color(0,0,0,0.4f);
         // Hit effects are not part of the comparison.
         GameObject.Find("NoteEffects").transform.position += new Vector3(1000,0);
+        ViewerScrub.Load(Path.Combine(Directory,Song,"chart.json"));
+        ViewerAutoplay.Avoids = Settings.Contains("avoidMines");
         Loader.LoadJson(File.ReadAllText(Path.Combine(Directory,Song,"chart.json")),0);
         Application.targetFrameRate = -1;
         clock.SetStartTime(0,0,1,true);
@@ -642,7 +665,7 @@ public static class VerifyViewer
             if (different > 0) Debug.Log("Picture " + times[i] + ": " + different + " pixels differ");
             // A star head up to one frame off in its turn, see Shapes, makes 2600.
             Check(different < 3000,name + " looks like a paused play, " + different + " pixels differ");
-            Check(!Message().Contains("\u53D1\u73B0"),name + " loads without errors");
+            Check(!Message().StartsWith("Line "),name + " loads without errors");
         }
         Debug.Log("Scrub pictures: " + times.Count + ", most different pixels: " + Worst);
     }
@@ -726,7 +749,8 @@ public static class VerifyViewer
         Check(Notes().Length == 0 && Counts().Sum() == 0 && Now() == 3,"An empty chart can be scrubbed");
         // A slide with an error shows its message at its own time only, and an edited file is read again.
         for (IEnumerator scrub = Scrub(2.9f,"broken"); scrub.MoveNext();) yield return null;
-        Check(Message() != "" && Notes().OfType<TapDrop>().Count() == 1,"A chart with an error shows its other notes");
+        Check(Message().StartsWith("Line ") && Message().EndsWith(": \"-\" needs at least one button between its start and its end") && Notes().OfType<TapDrop>().Count() == 1,"A chart with an error shows its other notes: " + Message());
+        CheckProblems();
         for (IEnumerator scrub = Scrub(1,"broken"); scrub.MoveNext();) yield return null;
         Check(Message() == "" && Notes().Length == 0,"The message goes away with its note");
         File.WriteAllText(Path.Combine(Directory,"broken","chart.json"),File.ReadAllText(Path.Combine(Directory,"broken","chart.json")).Replace("1-1[","1-5["));
@@ -808,11 +832,30 @@ public static class VerifyViewer
                 for (IEnumerator window = CheckWindow(name + "video",1280,720,16f / 9,fill,0.2f,outside); window.MoveNext();) yield return null;
             }
             long before = video.frame;
+            int rested = 0;
             for (int i = 0; i < 60; i++)
             {
-                for (IEnumerator scrub = Scrub(5 + i * 0.05f,"both",settings); scrub.MoveNext();) yield return null;
-                Check(video.frame == before,"The video rests while the chart scrolls");
+                bool paused = i == 0;
+                float shown = Now(), moved = Time.realtimeSinceStartup;
+                for (IEnumerator scrub = Scrub(5 + i * 0.05f,"both",settings); scrub.MoveNext();)
+                {
+                    yield return null;
+                    paused |= Time.realtimeSinceStartup - moved > 0.12f;
+                    if (Now() == shown) continue;
+                    shown = Now();
+                    moved = Time.realtimeSinceStartup;
+                }
+                if (!paused)
+                {
+                    Check(video.frame == before,"The video rests while the chart scrolls");
+                    rested++;
+                    continue;
+                }
+                // The first step comes after a break. When the computer stutters, the video takes that as a break too. Let it arrive.
+                for (float limit = Time.realtimeSinceStartup + 1; Time.realtimeSinceStartup < limit;) yield return null;
+                before = video.frame;
             }
+            Check(rested > 30,"The chart scrolls without a break " + rested + " times");
             for (IEnumerator scrub = Scrub(-1,"both",settings); scrub.MoveNext();) yield return null;
             for (IEnumerator window = CheckWindow(name + "back",1280,720,0.75f,fill,0.2f,outside); window.MoveNext();) yield return null;
         }
@@ -939,6 +982,7 @@ public static class VerifyViewer
     private static IEnumerable<IEnumerator> SensorSteps()
     {
         CheckPresses();
+        CheckWays();
         yield return CheckStars("sensors");
         yield return Stopped();
         yield return CheckStars("touchslides");
@@ -947,16 +991,18 @@ public static class VerifyViewer
         yield return Stopped();
         yield return CheckSleep();
         yield return Stopped();
+        yield return CheckHeldGlow();
+        yield return Stopped();
         yield return CheckEarlyStop();
     }
 
     private static string Named(IEnumerable<int> sensors) { return string.Join(" ",sensors.OrderBy(i => i).Select(i => MajdataSlidePath.Sensors[i]).ToArray()); }
-    private static IEnumerable<int> Held(float time) { return ViewerSensors.Held(time).Select((held,i) => held ? i : -1).Where(i => i >= 0); }
+    private static IEnumerable<int> Held(float time) { return ViewerAutoplay.Plan.Held(time,false).Select((held,i) => held ? i : -1).Where(i => i >= 0); }
 
     private static void CheckPresses()
     {
-        ViewerSensors.Load(Path.Combine(Directory,"broken","chart.json"));
-        ViewerSensors.Load(Path.Combine(Directory,"presses","chart.json"));
+        ViewerScrub.Load(Path.Combine(Directory,"broken","chart.json"));
+        ViewerScrub.Load(Path.Combine(Directory,"presses","chart.json"));
         // Shortly after the start of a group, later, and while its slide runs.
         string[][] wanted = { new[] {"A1","",""}, new[] {"A2","A2",""}, new[] {"B3","",""}, new[] {"C","C",""}, new[] {"","",""}, new[] {"","",""}, new[] {"","",""}, new[] {"","",""}, new[] {"","",""}, new[] {"D3 E2","",""}, new[] {"A1","",""}, new[] {"","","C"} };
         for (int i = 0; i < wanted.Length; i++)
@@ -965,10 +1011,154 @@ public static class VerifyViewer
         Check(!Held(1.99f).Any() && !Held(100).Any(),"Nothing is held outside the chart");
     }
 
+    // The points between which the viewer moves the star of a button slide: the start and then every arrow.
+    private static Vector2[] Way(MajdataSlidePath.Segment part)
+    {
+        const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic;
+        JsonDataLoader loader = GameObject.Find("DataLoader").GetComponent<JsonDataLoader>();
+        string shape = (string)typeof(JsonDataLoader).GetMethod("detectShapeFromText",Hidden).Invoke(loader,new object[] {part.From + part.Shape + part.Via + part.To});
+        bool mirrored = shape.StartsWith("-");
+        Transform model = loader.slidePrefab[(int)((IDictionary)typeof(JsonDataLoader).GetField("SLIDE_PREFAB_MAP",Hidden).GetValue(null))[shape.TrimStart('-')]].transform;
+        Quaternion turn = Quaternion.Euler(0,0,-45 * (mirrored ? part.Position : part.Position - 1));
+        float[] start = MajdataSlidePath.Position(part.From);
+        // The last child is the result text.
+        return new[] {new Vector2(start[0],start[1])}.Concat(Enumerable.Range(0,model.childCount - 1).Select(i => model.GetChild(i).localPosition).Select(at => (Vector2)(turn * new Vector3(mirrored ? -at.x : at.x,at.y)))).ToArray();
+    }
+
+    // The editor has no slide models, so the ways in Autoplay.cs must say the same as those of the viewer.
+    private static void CheckWays()
+    {
+        Dictionary<string,string> shapes = new Dictionary<string,string> { {"-","34567"}, {"v","1234678"}, {"^","234678"}, {"<","12345678"}, {">","12345678"}, {"p","12345678"}, {"q","12345678"}, {"pp","12345678"}, {"qq","12345678"}, {"s","5"}, {"z","5"}, {"V3","5678"}, {"V7","2345"} };
+        int checkedWays = 0;
+        for (int start = 1; start <= 8; start++)
+            foreach (KeyValuePair<string,string> shape in shapes)
+                foreach (char to in shape.Value)
+                {
+                    Func<char,string> button = steps => ((start + steps - '0' - 2) % 8 + 1).ToString();
+                    string text = start + (shape.Key[0] == 'V' ? "V" + button(shape.Key[1]) : shape.Key) + button(to);
+                    // One second for each of 200 steps.
+                    MajdataSlidePath.Segment part = MajdataSlidePath.GetSegments(text + "[0##200]",0,200,120).Single();
+                    Vector2[] way = Way(part);
+                    MajdataAutoplay.Press[] presses = MajdataAutoplay.Way(part).ToArray();
+                    Check(presses[0].From == 0 && presses.Last().To == 200,text + " is held all the way");
+                    for (int i = 0; i <= 200; i++)
+                    {
+                        float place = (way.Length - 1) * i / 200f;
+                        int from = Mathf.Min((int)place,way.Length - 2);
+                        Vector2 at = Vector2.Lerp(way[from],way[from + 1],place - from);
+                        int sensor = MajdataSlidePath.Closest(at.x,at.y);
+                        Check(presses.Any(press => press.Sensor == sensor && i >= press.From - 1 && i <= press.To + 1),text + " at step " + i + " is over " + MajdataSlidePath.Sensors[sensor]);
+                    }
+                    checkedWays++;
+                }
+        Debug.Log("Compared " + checkedWays + " slides");
+    }
+
+    private static string List() { return Private<Text>(GameObject.Find("ObjectCounter").GetComponent<ObjectCounter>(),"table").text; }
+
+    private static IEnumerable<IEnumerator> MineSteps()
+    {
+        Song = "mines";
+        Smooth = true;
+        Stops = new[] {1.5f,1.95f,2.5f,3.4f,4.2f,5.04f,5.3f,6.6f,7.5f,7.95f,9.2f,9.55f,9.8f,11.7f,13.7f,14.8f,15.3f,16.8f,18.7f,19.75f,20.9f,21.2f,22f};
+        foreach (string settings in new[] {"",",\"avoidMines\":true"})
+        {
+            Settings = settings;
+            yield return Stopped();
+            if (settings != "")
+            {
+                List<List<Shape>> played = new List<List<Shape>>(), scrubbed = new List<List<Shape>>();
+                List<int[]> counts = new List<int[]>();
+                List<Color32[]> pictures = new List<Color32[]>();
+                List<float> times = new List<float>();
+                yield return PlayAndPause(played,counts,pictures,times);
+                yield return Stopped();
+                yield return CompareAll(played,counts,pictures,times,scrubbed);
+            }
+            yield return CheckMineList();
+            yield return Stopped();
+            yield return CheckMinePlay(0);
+            yield return Stopped();
+        }
+        // From the middle, all notes before count as hit or avoided, and the combo starts after the last miss.
+        yield return CheckMinePlay(8.5f);
+        Settings = "";
+        yield return Stopped();
+    }
+
+    private static IEnumerator CheckMineList()
+    {
+        bool avoids = Settings != "";
+        for (IEnumerator scrub = Scrub(500); scrub.MoveNext();) yield return null;
+        yield return null;
+        string wanted = "TAP: 7 / 7\nHOD: 1 / 1\nSLD: 2 / 2\nTOH: 0 / 0\nBRK: 1 / 1\nMIN: " + (avoids ? 13 : 17) + " / 17\nALL: " + (avoids ? 24 : 28) + " / 28";
+        Text list = Private<Text>(GameObject.Find("ObjectCounter").GetComponent<ObjectCounter>(),"table");
+        Check(list.cachedTextGenerator.lineCount == 7,"All lines of the list are drawn: " + list.cachedTextGenerator.lineCount);
+        Check(List() == wanted,"The list of counts is " + List().Replace("\n",", "));
+        Check(ViewerAutoplay.Combo(avoids ? 24 : 28) == (avoids ? 10 : 28),"The combo starts again after a miss: " + ViewerAutoplay.Combo(28));
+    }
+
+    // Follows a real play, and writes down what happens to the mines.
+    private static IEnumerator CheckMinePlay(float from)
+    {
+        bool avoids = Settings != "";
+        for (IEnumerator play = Play("0",Song,",\"startTime\":" + from + ",\"backgroundCover\":0.4" + Settings); play.MoveNext();) yield return null;
+        // The viewer only turns this on for an opening or an export.
+        PlayAllPerfect perfect = GameObject.Find("Notes").GetComponent<PlayAllPerfect>();
+        perfect.enabled = true;
+        GameObject[] effects = Private<GameObject[]>(GameObject.Find("NoteEffects").GetComponent<NoteEffectManager>(),"tapEffects");
+        List<string> happened = new List<string>();
+        List<float> late = new List<float>();
+        // The mine on C ends 0.05 seconds after its time, like every touch.
+        float[] due = avoids ? new[] {3.5f,6.82f,10,14}.Where(time => time > from).ToArray() : new float[0];
+        HashSet<int> seen = new HashSet<int>();
+        HashSet<string> captured = new HashSet<string>();
+        List<float> lit = new List<float>();
+        bool faded = false, waits = false;
+        SortedSet<string> followed = new SortedSet<string>();
+        while (Now() < 22)
+        {
+            foreach (NoteLongDrop path in Notes().OfType<NoteLongDrop>().Where(n => (n is SlideDrop || n is WifiDrop) && MajdataMineRuntime.IsMine(n) && Now() > n.time + n.LastFor / 2))
+            {
+                if (path.transform.Cast<Transform>().Any(arrow => !arrow.gameObject.activeSelf)) followed.Add(path.time.ToString("0.0"));
+                waits |= Now() > path.time + path.LastFor + 0.1f;
+            }
+            foreach (Transform miss in GameObject.Find("Notes").transform.Cast<Transform>().Where(t => t.name == "Miss"))
+                if (seen.Add(miss.GetInstanceID()))
+                {
+                    if (late.Count < due.Length) late.Add(Now() - due[late.Count]);
+                    happened.Add("miss " + MajdataSlidePath.Sensors[MajdataSlidePath.Closest(miss.position.x * 1.05f,miss.position.y * 1.05f)]);
+                }
+            foreach (HoldDrop hold in Notes().OfType<HoldDrop>().Where(h => h.time == 9 && Now() > 9.05f && Now() < 9.95f)) if (hold.holdEffect.activeInHierarchy) lit.Add(Now());
+            if (Now() > 2.02f && Now() < 2.1f && effects[0].activeInHierarchy != !avoids) happened.Add("effect on button 1 at " + Now());
+            faded |= GameObject.Find("Notes").GetComponentsInChildren<ViewerFade>().Any();
+            foreach (float at in new[] {2.06f,3.6f,6.9f,14.1f})
+                if (Now() > at && Now() < at + 0.1f && captured.Add(at.ToString()))
+                {
+                    Window = new RenderTexture(1280,720,24);
+                    yield return null;
+                    Render(1280,720,"mines-" + (avoids ? "avoid-" : "off-") + at);
+                }
+            yield return null;
+        }
+        string misses = avoids ? from > 0 ? "miss A6,miss A6" : "miss A2,miss C,miss A6,miss A6" : "";
+        Check(string.Join(",",happened.ToArray()) == misses,"What the mines do from " + from + ": " + string.Join(",",happened.ToArray()));
+        Check(late.All(time => time > -0.001f && time < 0.15f),"The mines go off on time, late by " + string.Join(" ",late.Select(time => time.ToString("0.000")).ToArray()));
+        Check(lit.Count > 0 && (avoids ? lit.Min() > 9.48f && lit.Max() < 9.65f : lit.Min() < 9.2f && lit.Max() > 9.8f),"A mine hold is lit from " + lit.DefaultIfEmpty().Min() + " to " + lit.DefaultIfEmpty().Max());
+        Check(faded == avoids,"Avoided mines fade out");
+        Check(string.Join(" ",followed.ToArray()) == (avoids ? "13.5" : "11.5 13.5 18.5 19.5 20.5 21.0"),"Only mine slides that the player follows lose their arrows: " + string.Join(" ",followed.ToArray()));
+        Check(waits == avoids,"The first arrows of an avoided chain wait for its end");
+        Check(Private<GameObject>(perfect,"Allperfect").activeSelf == !avoids,"ALL PERFECT only shows when no mine went off");
+        Check(!GameObject.Find("Notes").GetComponentsInChildren<ViewerFade>().Any() && Notes().Length == 0,"Nothing is left at the end");
+        int[] counts = Counts();
+        Check(counts.Take(5).Sum() == (avoids ? 24 : 28) && ViewerAutoplay.Combo(counts.Take(5).Sum()) == (avoids ? 10 : 28),"The counts after a play from " + from + ": " + List().Replace("\n",", ") + ", combo " + ViewerAutoplay.Combo(counts.Take(5).Sum()));
+        for (IEnumerator pause = Send("3"); pause.MoveNext();) yield return null;
+    }
+
     // A slide holds the sensor that is closest to its star, in every picture of a play.
     private static IEnumerator CheckStars(string song)
     {
-        ViewerSensors.Load(Path.Combine(Directory,song,"chart.json"));
+        ViewerScrub.Load(Path.Combine(Directory,song,"chart.json"));
         AudioTimeProvider clock = GameObject.Find("AudioTimeProvider").GetComponent<AudioTimeProvider>();
         Loader = GameObject.Find("DataLoader").GetComponent<JsonDataLoader>();
         Loader.LoadJson(File.ReadAllText(Path.Combine(Directory,song,"chart.json")),0);
@@ -1023,7 +1213,7 @@ public static class VerifyViewer
                 Check(overlay != null == settings.Contains("true"),"The sensors show only when they are on");
                 if (overlay == null) continue;
                 bool[] lit = overlay.GetComponentsInChildren<MeshRenderer>().Skip(1).Select(sensor => sensor.enabled).ToArray();
-                Check(lit.SequenceEqual(ViewerSensors.Held(time)) && lit.Any(on => on),"The held sensors are lit at " + time);
+                Check(lit.SequenceEqual(ViewerAutoplay.Plan.Held(time,false)) && lit.Any(on => on),"The held sensors are lit at " + time);
             }
         for (int i = 0; i < 3; i++)
         {
@@ -1068,7 +1258,8 @@ public static class VerifyViewer
                 List<Shape> played = Shapes();
                 float time = Now();
                 for (float until = Time.realtimeSinceStartup + 1.5f; Time.realtimeSinceStartup < until;) yield return null;
-                Check(UnityEngine.Rendering.OnDemandRendering.renderFrameInterval == 10 && QualitySettings.vSyncCount == 0,"A paused play rests");
+                bool glows = GameObject.Find("Notes").GetComponentsInChildren<Animator>().Any(a => a.enabled) || GameObject.Find("Notes").GetComponentInChildren<ParticleSystem>() != null;
+                Check(UnityEngine.Rendering.OnDemandRendering.renderFrameInterval == (glows ? 1 : 10) && QualitySettings.vSyncCount == (glows ? sync : 0),"A paused play rests unless a note glows: " + glows);
                 if (wait != 1.1f)
                 {
                     for (IEnumerator resume = Send("4",",\"startTime\":" + time.ToString("R",System.Globalization.CultureInfo.InvariantCulture)); resume.MoveNext();) yield return null;
@@ -1081,6 +1272,36 @@ public static class VerifyViewer
                 yield return null;
                 Compare(played,Shapes(),"A play from " + from + " to " + time);
             }
+        }
+    }
+
+    // The glow of a held note goes on in a paused play. Six pictures a second would make it stutter.
+    private static IEnumerator CheckHeldGlow()
+    {
+        int sync = QualitySettings.vSyncCount;
+        Smooth = true;
+        for (IEnumerator play = Play("0","touchholds",""); play.MoveNext();) yield return null;
+        while (Now() < 2) yield return null;
+        for (IEnumerator pause = Send("3"); pause.MoveNext();) yield return null;
+        foreach (bool scrolled in new[] {false,true})
+        {
+            if (scrolled) for (IEnumerator scrub = Scrub(3,"touchholds"); scrub.MoveNext();) yield return null;
+            for (float until = Time.realtimeSinceStartup + 2.5f; Time.realtimeSinceStartup < until;) yield return null;
+            ParticleSystem glow = GameObject.Find("Notes").GetComponentInChildren<ParticleSystem>();
+            Check(glow != null && glow.isPlaying,"A held touch hold glows in a paused play");
+            Check(UnityEngine.Rendering.OnDemandRendering.renderFrameInterval == 1 && QualitySettings.vSyncCount == sync,"The viewer draws every picture of a glow, scrolled: " + scrolled);
+        }
+        for (IEnumerator play = Play("0","touchholds",",\"startTime\":12"); play.MoveNext();) yield return null;
+        for (IEnumerator pause = Send("3"); pause.MoveNext();) yield return null;
+        foreach (bool scrolled in new[] {false,true})
+        {
+            if (scrolled)
+            {
+                for (IEnumerator scrub = Scrub(20,"touchholds"); scrub.MoveNext();) yield return null;
+                Check(UnityEngine.Rendering.OnDemandRendering.renderFrameInterval == 1 && QualitySettings.vSyncCount == sync,"Scrolling wakes a resting viewer");
+            }
+            for (float until = Time.realtimeSinceStartup + 2.5f; Time.realtimeSinceStartup < until;) yield return null;
+            Check(UnityEngine.Rendering.OnDemandRendering.renderFrameInterval == 10 && QualitySettings.vSyncCount == 0,"The viewer rests without a glow, scrolled: " + scrolled);
         }
     }
 

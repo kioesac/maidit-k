@@ -1,6 +1,6 @@
 param(
     [switch]$Graphics,
-    # The name of one group of graphics checks, to run it alone: touchslides or sensors.
+    # The name of one group of graphics checks, to run it alone: touchslides, sensors or mines.
     [string]$Only = '',
     [string]$AppDirectory = (Split-Path -Parent $PSScriptRoot),
     [string]$ToolsDirectory = "$env:LOCALAPPDATA\maidit-k\tools"
@@ -20,7 +20,8 @@ if (!(Test-Path -LiteralPath $probeApp)) {
 }
 Copy-Item -LiteralPath (Join-Path $managedDirectory 'Assembly-CSharp.dll') -Destination $probeManaged -Force
 Copy-Item -LiteralPath (Join-Path $managedDirectory 'MajdataMineRuntime.dll') -Destination $probeManaged -Force
-& $compiler /nologo /target:library /optimize+ "/out:$probeManaged\VerifyViewer.dll" "/reference:$managedDirectory\Assembly-CSharp.dll" "/reference:$managedDirectory\MajdataMineRuntime.dll" "/reference:$managedDirectory\UnityEngine.CoreModule.dll" "/reference:$managedDirectory\UnityEngine.AnimationModule.dll" "/reference:$managedDirectory\UnityEngine.ImageConversionModule.dll" "/reference:$managedDirectory\UnityEngine.SpriteMaskModule.dll" "/reference:$managedDirectory\UnityEngine.UI.dll" "/reference:$managedDirectory\UnityEngine.VideoModule.dll" "/reference:$managedDirectory\netstandard.dll" (Join-Path $sourceDirectory 'VerifyViewer.cs')
+Copy-Item -Path (Join-Path $appDirectory 'Skin\*') -Destination (Join-Path $probeApp 'Skin') -Force
+& $compiler /nologo /target:library /optimize+ "/out:$probeManaged\VerifyViewer.dll" "/reference:$managedDirectory\Assembly-CSharp.dll" "/reference:$managedDirectory\MajdataMineRuntime.dll" "/reference:$managedDirectory\UnityEngine.CoreModule.dll" "/reference:$managedDirectory\UnityEngine.TextRenderingModule.dll" "/reference:$managedDirectory\UnityEngine.AnimationModule.dll" "/reference:$managedDirectory\UnityEngine.ParticleSystemModule.dll" "/reference:$managedDirectory\UnityEngine.ImageConversionModule.dll" "/reference:$managedDirectory\UnityEngine.SpriteMaskModule.dll" "/reference:$managedDirectory\UnityEngine.UI.dll" "/reference:$managedDirectory\UnityEngine.VideoModule.dll" "/reference:$managedDirectory\netstandard.dll" (Join-Path $sourceDirectory 'VerifyViewer.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Viewer verifier compilation failed.' }
 
 Add-Type -Path (Join-Path $sourceDirectory 'Mono.Cecil.dll')
@@ -128,7 +129,7 @@ if (Test-Path -LiteralPath $result) { Remove-Item -LiteralPath $result }
 $playerArguments = @('-batchmode','-logFile',('"' + $log + '"'))
 $playerArguments += if ($Graphics) { @('-force-d3d11','-screen-fullscreen','0','-screen-width','1000','-screen-height','1000') } else { @('-nographics') }
 $process = Start-Process -FilePath (Join-Path $probeApp 'MajdataView.exe') -ArgumentList $playerArguments -WorkingDirectory $probeApp -PassThru
-if (!$process.WaitForExit($(if ($Graphics) { 420000 } else { 30000 }))) {
+if (!$process.WaitForExit($(if ($Graphics) { 600000 } else { 30000 }))) {
     $process.Kill()
     throw 'Verification player timed out.'
 }
