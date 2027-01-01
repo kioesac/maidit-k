@@ -12,7 +12,7 @@ using UnityEngine.UI;
 
 public static class ViewerScrub
 {
-    private const int Control = 6, Pause = 3, Start = 0, OpStart = 2, Record = 5;
+    private const int Control = 6, Progress = 7, Pause = 3, Start = 0, OpStart = 2, Record = 5;
     // Seconds in which the picture glides to a new position, and the longest way it glides.
     private const float GlideTime = 0.1f, GlideWay = 3;
 
@@ -29,10 +29,13 @@ public static class ViewerScrub
         public float backgroundCover;
         public float backgroundCoverOutside;
         public bool videoFillsWindow;
+        public bool greenOutside;
         public bool videoOnlyWhenRecording;
         public bool showSensors;
         public bool avoidMines;
         public float exportEnd;
+        public int exportHeight;
+        public int exportRate = 60;
     }
 
     private sealed class Point
@@ -72,6 +75,12 @@ public static class ViewerScrub
         }
         Handled = request;
         Request wanted = JsonConvert.DeserializeObject<Request>(request);
+        if (wanted.control == Progress)
+        {
+            // The answer to every request says how far an export is.
+            waiting = "";
+            return true;
+        }
         ViewerIdle.Requested(wanted.control);
         ViewerBackground.SkipVideo(wanted.videoOnlyWhenRecording && (wanted.control == Start || wanted.control == Control));
         if (wanted.control == Control)
@@ -93,7 +102,7 @@ public static class ViewerScrub
             Clear(Find<JsonDataLoader>("DataLoader"));
             ViewerBackground.EndScrub();
         }
-        if (wanted.control == Record) ViewerExport.Range(wanted.startTime, wanted.exportEnd);
+        if (wanted.control == Record) ViewerExport.Set(wanted.startTime, wanted.exportEnd, wanted.exportHeight, wanted.exportRate);
         if (wanted.control == Start || wanted.control == OpStart || wanted.control == Record) Prepare(wanted);
         return false;
     }
@@ -138,6 +147,8 @@ public static class ViewerScrub
         Load(request.jsonPath);
         ViewerAutoplay.Avoids = request.avoidMines;
         ViewerSensors.Show(request.showSensors);
+        ViewerBackground.SetGreen(request.greenOutside);
+        ViewerFirework.Prepare();
     }
 
     // The editor only rewrites the file when the chart changed.

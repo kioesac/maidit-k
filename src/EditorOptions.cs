@@ -12,6 +12,7 @@ public static class MajdataEditorOptions
     private static readonly string[] InsideText = { "背景暗度（内侧）", "Background Dim (inside)", "背景の暗さ（内側）" };
     private static readonly string[] OutsideText = { "背景暗度（外侧）", "Background Dim (outside)", "背景の暗さ（外側）" };
     private static readonly string[] FillsText = { "视频填满整个窗口", "Video fills whole window", "動画をウィンドウ全体に表示" };
+    private static readonly string[] GreenText = { "圆圈外显示绿色（抠像用）", "Green outside (chroma key)", "円の外側を緑にする（クロマキー用）" };
     private static readonly string[] OnlyText = { "仅在录制时显示视频", "Show video only when recording", "録画時のみ動画を表示" };
     private static readonly string[] SensorsText = { "显示触摸感应区", "Show sensors", "センサーを表示" };
     private static readonly string[] MinesText = { "自动演奏避开地雷", "Autoplay avoids mines", "オートプレイでマインを避ける" };
@@ -44,7 +45,7 @@ public static class MajdataEditorOptions
         return label;
     }
 
-    public static void Load(Window panel, bool fills, float outside, bool only, bool sensors, bool mines)
+    public static void Load(Window panel, bool fills, float outside, bool green, bool only, bool sensors, bool mines)
     {
         // WPF can raise Loaded again on the same window, for example after a theme change.
         if (panel.FindName("VideoFillsWindow") != null) return;
@@ -53,8 +54,8 @@ public static class MajdataEditorOptions
         // Replace the old label: its localization binding would overwrite a changed text.
         grid.Children.Remove(grid.Children.OfType<Label>().Single(label => Grid.GetRow(label) == row));
         foreach (UIElement child in grid.Children)
-            if (Grid.GetRow(child) > row) Grid.SetRow(child, Grid.GetRow(child) + 5);
-        for (int i = 0; i < 5; i++) grid.RowDefinitions.Insert(row + 1, new RowDefinition { Height = GridLength.Auto });
+            if (Grid.GetRow(child) > row) Grid.SetRow(child, Grid.GetRow(child) + 6);
+        for (int i = 0; i < 6; i++) grid.RowDefinitions.Insert(row + 1, new RowDefinition { Height = GridLength.Auto });
 
         Label insideLabel = new Label(), outsideLabel = new Label();
         TextBox box = new TextBox { Text = outside.ToString() };
@@ -63,11 +64,17 @@ public static class MajdataEditorOptions
         Place(grid, box, row + 1, 1);
         panel.RegisterName("ViewerCoverOutside", box);
         Label fillsLabel = AddCheck(panel, grid, "VideoFillsWindow", fills, row + 2);
-        Label onlyLabel = AddCheck(panel, grid, "VideoOnlyWhenRecording", only, row + 3);
-        Label sensorsLabel = AddCheck(panel, grid, "ShowSensors", sensors, row + 4);
-        Label minesLabel = AddCheck(panel, grid, "AvoidMines", mines, row + 5);
+        Label greenLabel = AddCheck(panel, grid, "GreenOutside", green, row + 3);
+        Label onlyLabel = AddCheck(panel, grid, "VideoOnlyWhenRecording", only, row + 4);
+        Label sensorsLabel = AddCheck(panel, grid, "ShowSensors", sensors, row + 5);
+        Label minesLabel = AddCheck(panel, grid, "AvoidMines", mines, row + 6);
 
         box.SetBinding(UIElement.IsEnabledProperty, new Binding("IsChecked") { Source = panel.FindName("VideoFillsWindow") });
+        // A video in the whole window leaves nothing outside that could be green.
+        CheckBox fill = (CheckBox)panel.FindName("VideoFillsWindow"), key = (CheckBox)panel.FindName("GreenOutside");
+        key.IsEnabled = !fills;
+        fill.Checked += (sender, e) => key.IsEnabled = false;
+        fill.Unchecked += (sender, e) => key.IsEnabled = true;
         box.MouseWheel += (sender, e) => {
             float value = Parse(box.Text, float.NaN);
             // Rounding hides float noise such as 0.70000005.
@@ -79,6 +86,7 @@ public static class MajdataEditorOptions
             insideLabel.Content = InsideText[language.SelectedIndex];
             outsideLabel.Content = OutsideText[language.SelectedIndex];
             fillsLabel.Content = FillsText[language.SelectedIndex];
+            greenLabel.Content = GreenText[language.SelectedIndex];
             onlyLabel.Content = OnlyText[language.SelectedIndex];
             sensorsLabel.Content = SensorsText[language.SelectedIndex];
             minesLabel.Content = MinesText[language.SelectedIndex];
@@ -90,6 +98,8 @@ public static class MajdataEditorOptions
     private static bool IsChecked(Window panel, string name) { return ((CheckBox)panel.FindName(name)).IsChecked == true; }
 
     public static bool VideoFillsWindow(Window panel) { return IsChecked(panel, "VideoFillsWindow"); }
+
+    public static bool GreenOutside(Window panel) { return IsChecked(panel, "GreenOutside"); }
 
     public static bool VideoOnlyWhenRecording(Window panel) { return IsChecked(panel, "VideoOnlyWhenRecording"); }
 

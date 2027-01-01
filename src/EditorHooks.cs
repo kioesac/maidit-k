@@ -25,8 +25,8 @@ using WPFLocalizeExtension.Engine;
 
 public static class MajdataEditorHooks
 {
-    private const int Playing = 0, Stopped = 1, Scrub = 6;
-    private static readonly HttpClient Client = new HttpClient();
+    private const int Playing = 0, Idle = 1, Scrub = 6;
+    internal static readonly HttpClient Client = new HttpClient();
     private static readonly AutoResetEvent Signal = new AutoResetEvent(false);
     private static readonly object Sending = new object();
     private static string Pending;
@@ -34,9 +34,9 @@ public static class MajdataEditorHooks
 
     // The window's members are private, so they are reached by name.
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
-    private static object Get(object target, string name) { return target.GetType().GetField(name, Any).GetValue(target); }
+    internal static object Get(object target, string name) { return target.GetType().GetField(name, Any).GetValue(target); }
     private static void Set(object target, string name, object value) { target.GetType().GetField(name, Any).SetValue(target, value); }
-    private static object Call(object target, string name) { return target.GetType().GetMethod(name, Any, Type.EmptyTypes).Invoke(target, null); }
+    internal static object Call(object target, string name) { return target.GetType().GetMethod(name, Any, Type.EmptyTypes).Invoke(target, null); }
     private static string ChartText(Window editor) { return (string)Call(editor, "GetRawFumenText"); }
 
     public static void Loaded(Window editor)
@@ -228,7 +228,8 @@ public static class MajdataEditorHooks
                 { "smoothSlideAnime", Get(setting, "SmoothSlideAnime") }, { "comboStatusType", Get(setting, "comboStatusType") },
                 { "backgroundCover", Get(setting, "backgroundCover") }, { "backgroundCoverOutside", Get(setting, "backgroundCoverOutside") },
                 { "videoFillsWindow", Get(setting, "videoFillsWindow") }, { "videoOnlyWhenRecording", Get(setting, "videoOnlyWhenRecording") },
-                { "showSensors", Get(setting, "showSensors") }, { "avoidMines", Get(setting, "avoidMines") } }));
+                { "showSensors", Get(setting, "showSensors") }, { "avoidMines", Get(setting, "avoidMines") },
+                { "greenOutside", Get(setting, "greenOutside") } }));
             // The next start must first clear the viewer, exactly as it does after playing.
             SetState(editor, Playing);
             Signal.Set();
@@ -258,6 +259,16 @@ public static class MajdataEditorHooks
     private static void SetState(Window editor, int state)
     {
         Set(editor, "lastEditorState", Enum.ToObject(editor.GetType().GetField("lastEditorState", Any).FieldType, state));
+    }
+
+    // After a video export, as if Stop was pressed, but without a request that would remove the message in the viewer.
+    internal static void Stopped(Window editor)
+    {
+        ((Button)Get(editor, "Op_Button")).IsEnabled = true;
+        ((Button)Get(editor, "PlayAndPauseButton")).Content = "▶";
+        Set(editor, "isPlaying", false);
+        // The next start must first clear the viewer.
+        SetState(editor, Playing);
     }
 
     // Reads the chart in the text box into the lists of the editor.
@@ -315,7 +326,7 @@ public static class MajdataEditorHooks
                 catch (Exception e) when (e is HttpRequestException || e is TaskCanceledException)
                 {
                     // Without a viewer there is nothing to clear before the next start.
-                    SetState(editor, Stopped);
+                    SetState(editor, Idle);
                     // A viewer that is still starting gets the position later, unless there is a newer one.
                     failed = Process.GetProcessesByName("MajdataView").Length > 0;
                     if (failed) Interlocked.CompareExchange(ref Pending, request, null);

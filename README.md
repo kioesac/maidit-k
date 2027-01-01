@@ -2,12 +2,12 @@
 
 maidit-k is kioesac's customized version of Majdata v4.3.1, a chart editor and viewer for maimai charts. It adds mine notes, an autoplay that avoids them, touch slides, a preview that follows your scrolling, a syntax check, and a background that can fill the whole viewer window. It is free to use.
 
-The current version is v1.0.5. The [update log](update-log.txt) lists what changed.
+The current version is v1.0.6. The [update log](update-log.txt) lists what changed.
 
 ## Download
 
 1. Install the [.NET 6 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/6.0) for Windows if you do not have it.
-2. Download [maidit-k-v1.0.5.zip](https://github.com/kioesac/maidit-k/releases/download/v1.0.5/maidit-k-v1.0.5.zip).
+2. Download [maidit-k-v1.0.6.zip](https://github.com/kioesac/maidit-k/releases/download/v1.0.6/maidit-k-v1.0.6.zip).
 3. Extract the whole folder and keep its files together.
 4. Run `maidit-k.exe`.
 
@@ -91,15 +91,28 @@ Turn on "Show sensors" in the editor settings to see the touch sensors behind th
 
 ### Video export
 
-Export Video asks for a start and an end time, such as `1:05.5`. Leave both empty to export the whole song.
+Export Video asks for these before it starts:
+
+| Choice | What it does |
+|---|---|
+| Start and End | The part of the song to export, such as `1:05.5`. Leave both empty to export the whole song. |
+| Size | `Same as viewer`, `720p`, or `1080p`. The viewer window can stay small. |
+| Frame rate | `60 fps` or `30 fps`. |
+
+maidit-k remembers the size and the frame rate. A window shows the progress and the time left, and its Cancel button stops the export. The old `out.mp4` stays until the new one is finished.
+
+### Touch fireworks
+
+A touch note with `f` ends in a small colored burst. A burst on its own is 1.5 times bigger than bursts that overlap. It can reach past the circle, and the score text stays in front of it.
 
 ### Viewer background
 
-The editor settings window has four background settings. Press Stop and then Play after you change them.
+The editor settings window has five background settings. Press Stop and then Play after you change them.
 
 | Setting | What it does |
 |---|---|
 | Video fills whole window | The chart's video covers the whole viewer window. A chart without a video uses its cover image. This is off by default. |
+| Green outside (chroma key) | The area outside the circle is green instead of black, so you can remove it in a video editor and keep the black outline of the texts. Fireworks stay inside the circle. It needs `Video fills whole window` to be off. This is off by default. |
 | Show video only when recording | Playing and scrolling show the cover image. Record mode and exported videos show the video. This is off by default. |
 | Background Dim (inside) | Darkens the background inside the circle. `0` is full brightness and `1` is black. |
 | Background Dim (outside) | Darkens the background outside the circle, on the same scale. It needs `Video fills whole window` to be on. |
@@ -122,7 +135,7 @@ The viewer plays charts automatically. It does not judge input, so you cannot pr
 
 The changes are in [src/](src/). They patch the compiled Majdata v4.3.1 files, so this repository does not contain the full Majdata source. [src/README.md](src/README.md) explains how to build and test them.
 
-v1.0.5 passed its editor, syntax, editor window, and viewer checks. [src/VALIDATION.txt](src/VALIDATION.txt) lists what they cover.
+v1.0.6 passed its editor, syntax, editor window, and viewer checks. [src/VALIDATION.txt](src/VALIDATION.txt) lists what they cover.
 
 ### Code map
 

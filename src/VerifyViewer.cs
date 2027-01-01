@@ -289,7 +289,7 @@ public static class VerifyViewer
         if (Only != "")
         {
             yield return Stopped();
-            foreach (IEnumerator step in Only == "sensors" ? SensorSteps() : Only == "mines" ? MineSteps() : TouchSlideSteps()) yield return step;
+            foreach (IEnumerator step in Only == "sensors" ? SensorSteps() : Only == "mines" ? MineSteps() : Only == "fireworks" ? new[] { CheckFireworks() } : Only == "export" ? new[] { CheckExport() } : Only == "green" ? new[] { CheckGreen() } : TouchSlideSteps()) yield return step;
             yield break;
         }
         const float video = 16f / 9, image = 0.75f;
@@ -354,6 +354,9 @@ public static class VerifyViewer
         foreach (IEnumerator step in TouchSlideSteps()) yield return step;
         foreach (IEnumerator step in SensorSteps()) yield return step;
         foreach (IEnumerator step in MineSteps()) yield return step;
+        yield return CheckFireworks();
+        yield return CheckExport();
+        yield return CheckGreen();
     }
 
     // The cover has to fade to black before the video shows, also when the intro runs late: load hitches delay it,
@@ -977,6 +980,160 @@ public static class VerifyViewer
         int[] counts = Counts();
         for (IEnumerator scrub = Scrub(Now()); scrub.MoveNext();) yield return null;
         Check(new[] {0,1,3,4}.All(i => Counts()[i] == counts[i]) && Counts().Skip(5).SequenceEqual(counts.Skip(5)),"A play from the middle counts like a play from the start: " + string.Join(" ",counts.Select(n => n.ToString()).ToArray()) + ", " + string.Join(" ",Counts().Select(n => n.ToString()).ToArray()));
+    }
+
+    private sealed class Burst
+    {
+        public float Time;
+        public float Size;
+        public string Places;
+    }
+
+    // The fireworks of a paused play, whose clock the check moves by hand.
+    private static IEnumerator CheckFireworks()
+    {
+        const float big = 1.5f, small = 1;
+        // Touches start theirs 0.05 seconds after their time. 0.4 seconds later the rays are at their longest.
+        Burst[] bursts = {
+            new Burst { Time=1.9f,Places="" }, new Burst { Time=2.45f,Size=big,Places="C" }, new Burst { Time=2.96f,Places="" }, new Burst { Time=4.45f,Size=small,Places="B1 B5" },
+            new Burst { Time=6.45f,Size=small,Places="B2" }, new Burst { Time=7.05f,Size=small,Places="B6" }, new Burst { Time=9.4f,Places="" }, new Burst { Time=9.9f,Size=big,Places="C" },
+            new Burst { Time=12.45f,Size=big,Places="A3" }, new Burst { Time=14.45f,Size=big,Places="D7" }, new Burst { Time=16.45f,Size=big,Places="mine" },
+            new Burst { Time=18.45f,Size=small,Places="E3" }, new Burst { Time=19.34f,Size=small,Places="E7" }, new Burst { Time=20.45f,Size=big,Places="C" }, new Burst { Time=23.22f,Size=big,Places="C" } };
+        foreach (bool avoids in new[] {false,true})
+            foreach (bool fills in new[] {false,true})
+            {
+                for (IEnumerator stop = Stopped(); stop.MoveNext();) yield return null;
+                for (IEnumerator play = Play("0","fireworks",",\"backgroundCover\":0.4,\"backgroundCoverOutside\":0.6,\"videoFillsWindow\":" + (fills ? "true" : "false") + ",\"avoidMines\":" + (avoids ? "true" : "false")); play.MoveNext();) yield return null;
+                for (IEnumerator pause = Send("3"); pause.MoveNext();) yield return null;
+                AudioTimeProvider clock = GameObject.Find("AudioTimeProvider").GetComponent<AudioTimeProvider>();
+                MeshRenderer picture = GameObject.Find("Fireworks").GetComponent<MeshRenderer>();
+                Window = new RenderTexture(1280,720,24);
+                foreach (Burst burst in bursts)
+                {
+                    // Every note has to appear before it ends.
+                    while (clock.AudioTime < burst.Time - 0.2f) { clock.AudioTime += 0.2f; yield return null; }
+                    clock.AudioTime = burst.Time;
+                    for (int i = 0; i < 3; i++) yield return null;
+                    string[] places = burst.Places == "mine" ? avoids ? new string[0] : new[] {"C"} : burst.Places.Split(new[] {' '},StringSplitOptions.RemoveEmptyEntries);
+                    string what = "at " + burst.Time + ", avoids mines: " + avoids + ", fills: " + fills;
+                    Check(picture.enabled == places.Length > 0,"A firework shows only after its note, " + what);
+                    if (places.Length == 0) continue;
+                    Vector2[] centers = places.Select(place => MajdataSlidePath.Position(place)).Select(at => new Vector2(at[0],at[1])).ToArray();
+                    Bounds wanted = new Bounds(centers[0],Vector2.one * 3.45f * burst.Size);
+                    foreach (Vector2 center in centers) wanted.Encapsulate(new Bounds(center,Vector2.one * 3.45f * burst.Size));
+                    Check((picture.bounds.min - wanted.min).magnitude < 0.25f && (picture.bounds.max - wanted.max).magnitude < 0.25f,"The firework has its size and place " + what + ": " + picture.bounds + ", expected " + wanted);
+                    Color32[] with = Render(1280,720,"firework-" + burst.Time + "-" + fills);
+                    picture.forceRenderingOff = true;
+                    Color32[] without = Render(1280,720,"firework-off");
+                    picture.forceRenderingOff = false;
+                    int inside = 0, outside = 0;
+                    for (int i = 0; i < with.Length; i++)
+                    {
+                        if (Mathf.Abs(with[i].r - without[i].r) + Mathf.Abs(with[i].g - without[i].g) + Mathf.Abs(with[i].b - without[i].b) < 24) continue;
+                        Vector2 at = new Vector2(i % 1280 - 639.5f,i / 1280 - 359.5f) * 0.015f;
+                        Check(centers.Any(center => (at - center).magnitude < 1.9f * burst.Size),"Nothing flashes far from the note " + what + ", " + at);
+                        // The letters next to the circle.
+                        Check(without[i].g < 250 || at.x < 5.6f,"The texts stay in front " + what + ", " + at);
+                        if (at.magnitude > 5.45f) outside++;
+                        else inside++;
+                    }
+                    Check(inside > 1000,"The rays can be seen " + what + ": " + inside);
+                    Check(outside > 300 == (burst.Places == "A3" || burst.Places == "D7"),"The rays go on outside the circle " + what + ": " + outside);
+                }
+                // Scrolling away ends a firework of the paused play.
+                for (IEnumerator scrub = Scrub(20.4f,"fireworks"); scrub.MoveNext();) yield return null;
+                yield return null;
+                Check(!picture.enabled,"A scrolled picture has no firework");
+            }
+    }
+
+    private static IEnumerator CheckGreen()
+    {
+        const string dims = ",\"backgroundCover\":0.4,\"backgroundCoverOutside\":0.6,\"videoFillsWindow\":";
+        foreach (bool fills in new[] {false,true})
+            foreach (bool scrolls in new[] {false,true})
+            {
+                Color32[] black = null;
+                foreach (string green in new[] {"false","true"})
+                {
+                    for (IEnumerator stop = Stopped(); stop.MoveNext();) yield return null;
+                    string settings = dims + (fills ? "true" : "false") + ",\"greenOutside\":" + green;
+                    for (IEnumerator show = scrolls ? Scrub(12.45f,"fireworks",settings) : Play("0","fireworks",settings); show.MoveNext();) yield return null;
+                    if (!scrolls)
+                    {
+                        for (IEnumerator pause = Send("3"); pause.MoveNext();) yield return null;
+                        AudioTimeProvider clock = GameObject.Find("AudioTimeProvider").GetComponent<AudioTimeProvider>();
+                        // The firework of A3 goes past the circle.
+                        while (clock.AudioTime < 12.25f) { clock.AudioTime += 0.2f; yield return null; }
+                        clock.AudioTime = 12.45f;
+                    }
+                    Window = new RenderTexture(1280,720,24);
+                    for (int i = 0; i < 3; i++) yield return null;
+                    Color32[] pixels = Render(1280,720,"green-" + green + "-" + fills + "-" + scrolls);
+                    if (black == null) { black = pixels; continue; }
+                    string what = "fills: " + fills + ", scrolls: " + scrolls;
+                    int keyed = 0, outlined = 0;
+                    float[] place = MajdataSlidePath.Position("A3");
+                    Vector2 hit = new Vector2(place[0],place[1]) / 0.015f;
+                    for (int i = 0; i < pixels.Length; i++)
+                    {
+                        float x = i % 1280 - 639.5f, y = i / 1280 - 359.5f, radius = Mathf.Sqrt(x * x + y * y);
+                        // The smooth edge of the circle mixes both sides.
+                        if (Mathf.Abs(radius - 360) < 3) continue;
+                        // The hit effects of a play move by themselves. The window buttons are not in a video.
+                        if (!scrolls && (radius < 95 || (new Vector2(x,y) - hit).magnitude < 95) || x > 290 && x < 380 && y > 245) continue;
+                        bool texts = x > 370 && y < 40 || x < -140 && y < -290;
+                        bool same = Mathf.Abs(pixels[i].r - black[i].r) + Mathf.Abs(pixels[i].g - black[i].g) + Mathf.Abs(pixels[i].b - black[i].b) < 12;
+                        if (fills || radius < 360) Check(same,"Green changes nothing here, " + what + ", " + x + "," + y);
+                        else if (pixels[i].r < 3 && pixels[i].g > 252 && pixels[i].b < 3) keyed++;
+                        else
+                        {
+                            Check(texts,"Everything outside except the texts is green, " + what + ", " + x + "," + y + ": " + pixels[i]);
+                            if (pixels[i].g < 40) outlined++;
+                        }
+                    }
+                    Check(fills || keyed > 400000 && outlined > 3000,"The outside is green and the texts keep their outline, " + what + ": " + keyed + ", " + outlined);
+                }
+                for (IEnumerator stop = Stopped(); stop.MoveNext();) yield return null;
+                Check(!ViewerBackground.IsGreen(),"Stop ends the green, as it ends the other settings");
+            }
+    }
+
+    // Starts exports and cancels them. A finished one would open a folder on the screen.
+    private static IEnumerator CheckExport()
+    {
+        string folder = Path.Combine(Directory,"fireworks"), video = Path.Combine(folder,"out.mp4"), unfinished = Path.Combine(folder,"out.tmp.mp4");
+        File.WriteAllText(video,"old video");
+        int width = Screen.width, before = Screen.height;
+        Screen.SetResolution(1281,721,false);
+        for (int i = 0; i < 10; i++) yield return null;
+        Check(Screen.width == 1281 && Screen.height == 721,"The window has odd numbers: " + Screen.width + "x" + Screen.height);
+        foreach (int height in new[] {0,720,1080})
+        {
+            int rate = height == 720 ? 30 : 60;
+            for (IEnumerator stop = Stopped(); stop.MoveNext();) yield return null;
+            Window = null;
+            Check(ViewerExport.Reply() == "Hello!!!","No export is running");
+            for (IEnumerator record = Send("5",",\"jsonPath\":\"" + Path.Combine(folder,"chart.json").Replace('\\','/') + "\",\"startTime\":2,\"exportEnd\":22,\"exportHeight\":" + height + ",\"exportRate\":" + rate); record.MoveNext();) yield return null;
+            RenderTexture shot = Camera.main.targetTexture;
+            Check(shot != null && shot.height == (height > 0 ? height : Screen.height & ~1) && shot.width == (height > 0 ? height * 16 / 9 : Screen.width & ~1),"The video has its own size: " + (shot == null ? "none" : shot.width + "x" + shot.height));
+            Check(Time.captureFramerate == rate,"The video has its own frame rate: " + Time.captureFramerate);
+            int made = 0;
+            for (float limit = Time.realtimeSinceStartup + 20; made < 20 && Time.realtimeSinceStartup < limit;)
+            {
+                Task<string> reply = Task.Run(() => new WebClient().UploadString("http://localhost:8013/","{\"control\":7}"));
+                while (!reply.IsCompleted) yield return null;
+                string[] parts = reply.Result.Trim().Split('/');
+                Check(parts.Length == 2 && parts[1] == (20 * rate).ToString() && int.Parse(parts[0]) >= made,"The viewer tells how far the export is: " + reply.Result);
+                made = int.Parse(parts[0]);
+            }
+            Check(made >= 20 && File.Exists(unfinished),"Pictures are made: " + made);
+            for (IEnumerator stop = Stopped(); stop.MoveNext();) yield return null;
+            Check(!File.Exists(unfinished) && File.ReadAllText(video) == "old video","A cancelled export leaves only the video before");
+            Check(ViewerExport.Reply() == "Hello!!!" && Time.captureFramerate == 0 && Camera.main.targetTexture == null,"After an export the viewer is as before");
+        }
+        Screen.SetResolution(width,before,false);
+        for (int i = 0; i < 10; i++) yield return null;
     }
 
     private static IEnumerable<IEnumerator> SensorSteps()

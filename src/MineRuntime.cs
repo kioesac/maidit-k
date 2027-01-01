@@ -85,7 +85,28 @@ public static class MajdataMineRuntime
         return first;
     }
 
+    // ViewerFirework shows the firework of a touch, so the note itself no longer has one.
+    private static void TakeFirework(NoteDrop drop)
+    {
+        TouchDrop touch = drop as TouchDrop;
+        TouchHoldDrop touchHold = drop as TouchHoldDrop;
+        if (touch == null ? touchHold == null || !touchHold.isFirework : !touch.isFirework) return;
+        MineState state;
+        // Nothing happens to a mine that the player avoids.
+        if (!States.TryGetValue(drop, out state) || state.IsBreak || !IsAvoided(state))
+            ViewerFirework.Add(drop.time + (touch != null ? 0.05f : touchHold.LastFor), MajdataSlidePath.Position(
+                touch != null ? MajdataSlidePath.PlaceText(touch.areaPosition, touch.startPosition) : MajdataSlidePath.PlaceText(touchHold.areaPosition, touchHold.startPosition)));
+        if (touch != null) touch.isFirework = false;
+        else touchHold.isFirework = false;
+    }
+
     public static void Configure(NoteDrop drop, object note)
+    {
+        Dress(drop, note);
+        TakeFirework(drop);
+    }
+
+    private static void Dress(NoteDrop drop, object note)
     {
         if (!Flag(note, "isMine"))
         {
@@ -186,13 +207,9 @@ public static class MajdataMineRuntime
         return (T)target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(target);
     }
 
-    private static void PlayTouchEffect(NoteDrop drop, GameObject tapEffect, bool isFirework)
+    private static void PlayTouchEffect(NoteDrop drop, GameObject tapEffect)
     {
         UnityEngine.Object.Instantiate(tapEffect, drop.transform.position, drop.transform.rotation);
-        if (!isFirework) return;
-        GameObject firework = GameObject.Find("FireworkEffect");
-        firework.GetComponent<Animator>().SetTrigger("Fire");
-        firework.transform.position = drop.transform.position;
     }
 
     // Majdata has no hit effect for slides, only a result text. A mine goes off like a touch.
@@ -372,7 +389,7 @@ public static class MajdataMineRuntime
             if (Private<bool>(touch, "isStarted"))
                 Private<MultTouchHandler>(touch, "multTouchHandler").cancelTouch(touch);
             UnityEngine.Object.Destroy(touch);
-            End(state, ViewerAutoplay.Touch, touch.time + 0.05f, touch.transform.position, touch.gameObject, () => PlayTouchEffect(touch, touch.tapEffect, touch.isFirework));
+            End(state, ViewerAutoplay.Touch, touch.time + 0.05f, touch.transform.position, touch.gameObject, () => PlayTouchEffect(touch, touch.tapEffect));
             return true;
         }
         TouchHoldDrop touchHold = drop as TouchHoldDrop;
@@ -381,7 +398,7 @@ public static class MajdataMineRuntime
             if (elapsed <= touchHold.LastFor) return false;
             UnityEngine.Object.Destroy(touchHold.holdEffect);
             UnityEngine.Object.Destroy(touchHold);
-            End(state, ViewerAutoplay.Hold, touchHold.time + touchHold.LastFor, touchHold.transform.position, touchHold.gameObject, () => PlayTouchEffect(touchHold, touchHold.tapEffect, touchHold.isFirework));
+            End(state, ViewerAutoplay.Hold, touchHold.time + touchHold.LastFor, touchHold.transform.position, touchHold.gameObject, () => PlayTouchEffect(touchHold, touchHold.tapEffect));
             return true;
         }
         SlideDrop slide = drop as SlideDrop;

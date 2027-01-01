@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Builds maidit-k v1.0.5 from the supplied Majdata v4.3.1 assemblies.
+// Builds maidit-k v1.0.6 from the supplied Majdata v4.3.1 assemblies.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -9,7 +9,7 @@ using Mono.Cecil.Cil;
 
 internal static class PatchMajdata
 {
-    private const string Version = "1.0.5";
+    private const string Version = "1.0.6";
     private static ModuleDefinition Module;
     private static TypeDefinition Note;
 
@@ -215,17 +215,21 @@ internal static class PatchMajdata
         TypeDefinition setting = Type("EditorSetting"), request = Type("EditRequestjson"), panel = Type("EditorSettingPanel");
         TypeDefinition options = preview.Types.Single(t => t.Name == "MajdataEditorOptions");
         FieldDefinition current = Field(Type("MainWindow"),"editorSetting");
-        FieldDefinition fills = Flag(setting,"videoFillsWindow"), only = Flag(setting,"videoOnlyWhenRecording"), sensors = Flag(setting,"showSensors"), mines = Flag(setting,"avoidMines");
+        FieldDefinition fills = Flag(setting,"videoFillsWindow"), only = Flag(setting,"videoOnlyWhenRecording"), sensors = Flag(setting,"showSensors"), mines = Flag(setting,"avoidMines"), green = Flag(setting,"greenOutside");
         FieldDefinition outside = AddField(setting,"backgroundCoverOutside",Module.TypeSystem.Single);
+        // The export window keeps its last choice in these two.
+        FieldDefinition height = AddField(setting,"exportHeight",Module.TypeSystem.Int32), rate = AddField(setting,"exportRate",Module.TypeSystem.Int32);
         Flag(request,fills.Name);
         Flag(request,only.Name);
         Flag(request,sensors.Name);
         Flag(request,mines.Name);
-        AddField(request,outside.Name,outside.FieldType);
+        Flag(request,green.Name);
+        foreach (FieldDefinition field in new[] {outside,height,rate}) AddField(request,field.Name,field.FieldType);
         // Set before the base constructor call, like the other defaults, so old settings files keep it.
         MethodDefinition constructor = setting.Methods.Single(m => m.IsConstructor);
         InsertBefore(constructor,constructor.Body.Instructions[0],new[] {
             Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldc_R4,0.6f),Instruction.Create(OpCodes.Stfld,outside),
+            Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldc_I4,60),Instruction.Create(OpCodes.Stfld,rate),
             Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldc_I4_1),Instruction.Create(OpCodes.Stfld,mines) });
 
         MethodDefinition load = Method(panel,"Window_Loaded");
@@ -233,6 +237,7 @@ internal static class PatchMajdata
             Instruction.Create(OpCodes.Ldarg_0),
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,fills),
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,outside),
+            Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,green),
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,only),
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,sensors),
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,mines),
@@ -242,6 +247,8 @@ internal static class PatchMajdata
         InsertBefore(save,write.Previous,new[] {
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldarg_0),
             Instruction.Create(OpCodes.Call,Module.ImportReference(Method(options,"VideoFillsWindow"))),Instruction.Create(OpCodes.Stfld,fills),
+            Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldarg_0),
+            Instruction.Create(OpCodes.Call,Module.ImportReference(Method(options,"GreenOutside"))),Instruction.Create(OpCodes.Stfld,green),
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldarg_0),
             Instruction.Create(OpCodes.Call,Module.ImportReference(Method(options,"VideoOnlyWhenRecording"))),Instruction.Create(OpCodes.Stfld,only),
             Instruction.Create(OpCodes.Ldloc_0),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldarg_0),
@@ -255,7 +262,7 @@ internal static class PatchMajdata
         MethodDefinition send = AllTypes().SelectMany(t => t.Methods).Single(m => m.Name == "<sendRequestRun>b__0");
         FieldReference body = (FieldReference)send.Body.Instructions.First(i => i.Operand is FieldReference && ((FieldReference)i.Operand).Name == "request").Operand;
         FieldReference window = (FieldReference)send.Body.Instructions.First(i => i.Operand is FieldReference && ((FieldReference)i.Operand).Name == "<>4__this").Operand;
-        BeforeReturns(send,() => new[] {fills,outside,only,sensors,mines}.SelectMany(field => new[] {
+        BeforeReturns(send,() => new[] {fills,outside,green,only,sensors,mines,height,rate}.SelectMany(field => new[] {
             Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,body),
             Instruction.Create(OpCodes.Ldarg_0),Instruction.Create(OpCodes.Ldfld,window),Instruction.Create(OpCodes.Ldfld,current),Instruction.Create(OpCodes.Ldfld,field),
             Instruction.Create(OpCodes.Stfld,Field(request,field.Name)) }).ToArray());
@@ -275,6 +282,13 @@ internal static class PatchMajdata
         while (next.OpCode != OpCodes.Pop) next = next.Next;
         for (; told != next; told = told.Next) { told.OpCode = OpCodes.Nop; told.Operand = null; }
         next.OpCode = OpCodes.Nop;
+        // The editor stood still until the sound was mixed. Now a window shows that, and can cancel the export.
+        Instruction wait = play.Body.Instructions.Single(i => i.Operand is MethodReference && ((MethodReference)i.Operand).Name == "Wait"), mixed = wait.Next;
+        wait.OpCode = OpCodes.Ldarg_0;
+        wait.Operand = null;
+        InsertBefore(play,mixed,new[] {
+            Instruction.Create(OpCodes.Call,Module.ImportReference(Method(preview.Types.Single(t => t.Name == "MajdataExportProgress"),"Mix"))),
+            Instruction.Create(OpCodes.Brtrue,mixed),Instruction.Create(OpCodes.Leave,play.Body.Instructions.Last()) });
 
         MethodDefinition send = AllTypes().SelectMany(t => t.Methods).Single(m => m.Name == "<sendRequestRun>b__0");
         FieldReference body = (FieldReference)send.Body.Instructions.First(i => i.Operand is FieldReference && ((FieldReference)i.Operand).Name == "request").Operand;
@@ -760,6 +774,9 @@ internal static class PatchMajdata
         Instruction pause = Instruction.Create(OpCodes.Call,Hook(runtime,"Wait","ViewerScrub"));
         InsertBefore(listen,(Instruction)again.Operand,new[] {pause});
         again.Operand = pause;
+        Instruction hello = listen.Body.Instructions.Single(i => "Hello!!!".Equals(i.Operand));
+        hello.OpCode = OpCodes.Call;
+        hello.Operand = Hook(runtime,"Reply","ViewerExport");
         ExpandBranches();
         Module.Write(filename);
     }

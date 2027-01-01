@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Exports the video. Majdata waited for the graphics chip and the screen with every picture. Here the pictures arrive
-// some frames later while the next ones are drawn, an idea from Web Mai Chart X. A part of the song can be exported too.
+// some frames later while the next ones are drawn, an idea from Web Mai Chart X. A part of the song can be exported too,
+// and the video can have another size than the window.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -18,21 +19,37 @@ public static class ViewerExport
 {
     // The song starts 5 seconds into the video. A part gets the same time before it, which is not recorded.
     private const float Lead = 5;
-    private const int Fps = 60, MostWaiting = 4;
+    private const int MostWaiting = 4;
 
     private static float From, To;
+    // A height of 0 is the size of the window.
+    private static int Height, Rate = 60;
+    private static Process Encoder;
+    // The video gets its name when it is finished, so an export that is cancelled keeps the one before.
+    private static string Unfinished;
+    // How many pictures of the video are there, and how many it will have.
+    private static volatile int Made, Wanted;
     private static NamedPipeServerStream Pipe;
     private static bool Recording;
-    private static RenderTexture Shot, Upright;
+    private static RenderTexture Shot;
     private static readonly Queue<AsyncGPUReadbackRequest> Waiting = new Queue<AsyncGPUReadbackRequest>();
     private static byte[] Picture;
     private static int Copies;
 
     // Set by the request, in seconds of the song. A start of 0 includes the intro, an end of 0 goes on after the last note.
-    public static void Range(float from, float to)
+    public static void Set(float from, float to, int height, int rate)
     {
         From = from;
         To = to;
+        Height = height;
+        Rate = rate;
+    }
+
+    // The answer to a request, from the thread that receives them.
+    public static string Reply()
+    {
+        int wanted = Wanted;
+        return wanted == 0 ? "Hello!!!" : Made + "/" + wanted;
     }
 
     // Notes shortly before a part play too, so its first picture shows long notes that are still running.
@@ -41,22 +58,35 @@ public static class ViewerExport
 
     public static void Begin(ScreenRecorder recorder, string folder) { recorder.StartCoroutine(Record(recorder, folder)); }
 
+    // Also called by every other stop and before every play.
     public static void Stop()
     {
-        if (!Recording) return;
+        if (Encoder == null) return;
         Recording = false;
         Finish();
+        if (!Encoder.HasExited) Encoder.Kill();
+        Encoder.WaitForExit();
+        File.Delete(Unfinished);
+        End();
+    }
+
+    private static void End()
+    {
+        Encoder = null;
+        Wanted = 0;
+        // Scrolling after an export runs in real time again.
+        Time.captureFramerate = 0;
+        Time.timeScale = 1;
     }
 
     private static IEnumerator Record(ScreenRecorder recorder, string folder)
     {
         Text message = GameObject.Find("ErrText").GetComponent<Text>();
-        int width = Screen.width, height = Screen.height;
-        if (width % 2 != 0 || height % 2 != 0)
-        {
-            message.text = "Cannot export: the viewer is " + width + "x" + height + ", but both numbers must be even.";
-            yield break;
-        }
+        // The encoder needs even numbers.
+        int width = Height > 0 ? Height * 16 / 9 : Screen.width & ~1, height = Height > 0 ? Height : Screen.height & ~1;
+        if (Shot == null || Shot.width != width || Shot.height != height) Shot = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32);
+        Camera.main.targetTexture = Shot;
+        Time.captureFramerate = Rate;
         AudioTimeProvider clock = GameObject.Find("AudioTimeProvider").GetComponent<AudioTimeProvider>();
         BGManager background = GameObject.Find("Background").GetComponent<BGManager>();
         // The clock would show the start of the part for one frame, which would hit all notes before it.
@@ -65,14 +95,16 @@ public static class ViewerExport
         float first = part ? From : -Lead, last = To > 0 ? To : recorder.CutoffTime - Lead;
         if (last <= first) last = first + Lead;
 
+        Made = 0;
+        Wanted = Mathf.Max(1, Mathf.RoundToInt((last - first) * Rate));
         string file = Path.Combine(folder, "out.mp4");
-        if (File.Exists(file)) File.Delete(file);
+        Unfinished = Path.Combine(folder, "out.tmp.mp4");
         Pipe = new NamedPipeServerStream("majdataRec", PipeDirection.Out);
-        string arguments = string.Format(CultureInfo.InvariantCulture, File.ReadAllText(Application.streamingAssetsPath + "\\ffarguments.txt").Trim(), width, height, "out.wav", "out.mp4", last - first, first + Lead);
+        string arguments = string.Format(CultureInfo.InvariantCulture, File.ReadAllText(Application.streamingAssetsPath + "\\ffarguments.txt").Trim(), width, height, "out.wav", "out.tmp.mp4", last - first, first + Lead, Rate);
         ProcessStartInfo start = new ProcessStartInfo(Application.streamingAssetsPath + "\\ffmpeg.exe", arguments) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = folder };
         start.EnvironmentVariables["FFREPORT"] = "file=out.log:level=24";
         UnityEngine.Debug.Log(arguments);
-        Process encoder = Process.Start(start);
+        Process encoder = Encoder = Process.Start(start);
         Pipe.WaitForConnection();
         Recording = true;
 
@@ -86,18 +118,38 @@ public static class ViewerExport
         // Only the whole song has the intro.
         if (part) GameObject.Find("CanvasSongDetail").SetActive(false);
         while (Recording && clock.AudioTime < first - 0.001f) yield return null;
-        // Picture n has to show the time n / 60, also when the first frame of the clock was missed.
-        Copies = 1 + Mathf.RoundToInt((clock.AudioTime - first) / Time.timeScale * Fps);
+        // Picture n has to show the time n / Rate, also when the first frame of the clock was missed.
+        Copies = 1 + Mathf.RoundToInt((clock.AudioTime - first) / Time.timeScale * Rate);
         while (Recording && !encoder.HasExited)
         {
             yield return new WaitForEndOfFrame();
-            if (Recording) Take(width, height);
+            if (!Recording) break;
+            Take();
+            ShowInWindow();
         }
         Recording = false;
         Finish();
-        while (!encoder.HasExited) yield return null;
+        while (!encoder.HasExited)
+        {
+            yield return new WaitForEndOfFrame();
+            ShowInWindow();
+        }
+        bool made = encoder.ExitCode == 0 && File.Exists(Unfinished);
+        if (made)
+        {
+            try
+            {
+                File.Delete(file);
+                File.Move(Unfinished, file);
+            }
+            // A program that plays the old video keeps it, so the new one stays next to it.
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { file = Unfinished; }
+        }
+        else File.Delete(Unfinished);
+        Camera.main.targetTexture = null;
+        End();
         if (message.text != "") message.text += "\n";
-        if (File.Exists(file) && encoder.ExitCode == 0)
+        if (made)
         {
             message.text += "Video saved: " + file;
             ShowInFolder(file);
@@ -123,25 +175,30 @@ public static class ViewerExport
     [DllImport("shell32.dll")]
     private static extern int SHOpenFolderAndSelectItems(IntPtr folder, uint count, IntPtr items, uint flags);
 
-    private static void Take(int width, int height)
+    // The camera no longer draws into the window, so the window gets a copy that fits into it.
+    private static void ShowInWindow()
+    {
+        float size = Mathf.Min(Screen.width / (float)Shot.width, Screen.height / (float)Shot.height), width = Shot.width * size, height = Shot.height * size;
+        GL.PushMatrix();
+        GL.LoadPixelMatrix(0, Screen.width, Screen.height, 0);
+        GL.Clear(false, true, Color.black);
+        Graphics.DrawTexture(new Rect((Screen.width - width) / 2, (Screen.height - height) / 2, width, height), Shot);
+        GL.PopMatrix();
+    }
+
+    private static void Take()
     {
         if (!SystemInfo.supportsAsyncGPUReadback)
         {
-            Texture2D now = ScreenCapture.CaptureScreenshotAsTexture();
+            Texture2D now = new Texture2D(Shot.width, Shot.height, TextureFormat.RGBA32, false);
+            RenderTexture.active = Shot;
+            now.ReadPixels(new Rect(0, 0, Shot.width, Shot.height), 0, 0);
+            RenderTexture.active = null;
             Write(now.GetRawTextureData());
             UnityEngine.Object.Destroy(now);
             return;
         }
-        if (Shot == null || Shot.width != width || Shot.height != height)
-        {
-            Shot = new RenderTexture(width, height, 0, RenderTextureFormat.ARGB32);
-            Upright = new RenderTexture(width, height, 0, RenderTextureFormat.ARGB32);
-        }
-        ScreenCapture.CaptureScreenshotIntoRenderTexture(Shot);
-        // The encoder expects the lowest row first, as in the pictures above.
-        bool turned = SystemInfo.graphicsUVStartsAtTop;
-        if (turned) Graphics.Blit(Shot, Upright, new Vector2(1, -1), new Vector2(0, 1));
-        Waiting.Enqueue(AsyncGPUReadback.Request(turned ? Upright : Shot, 0, TextureFormat.RGBA32, Arrived));
+        Waiting.Enqueue(AsyncGPUReadback.Request(Shot, 0, TextureFormat.RGBA32, Arrived));
         if (Waiting.Count > MostWaiting) Waiting.Peek().WaitForCompletion();
     }
 
@@ -162,7 +219,14 @@ public static class ViewerExport
 
     private static void Write(byte[] picture)
     {
-        try { for (; Copies > 0; Copies--) Pipe.Write(picture, 0, picture.Length); }
+        try
+        {
+            for (; Copies > 0; Copies--)
+            {
+                Pipe.Write(picture, 0, picture.Length);
+                Made++;
+            }
+        }
         // The encoder has all the pictures it wanted.
         catch (IOException) { Recording = false; }
         Copies = 1;

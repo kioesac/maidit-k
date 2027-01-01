@@ -17,6 +17,7 @@ public sealed class ViewerBackground : MonoBehaviour
     private static float Outside;
     private static bool Fill;
     private static bool Skip;
+    private static bool Green;
     private static Sprite Dim;
     private static Sprite Disc;
     private static Vector2 Baked = new Vector2(-1, -1);
@@ -27,6 +28,8 @@ public sealed class ViewerBackground : MonoBehaviour
     private VideoPlayer video;
     private RawImage jacket;
     private RawImage[] panels;
+    private Material ringMaterial;
+    private Material greenMaterial;
     private GameObject songDetail;
     private SpriteMask introMask;
     private SpriteRenderer introCover;
@@ -64,7 +67,7 @@ public sealed class ViewerBackground : MonoBehaviour
     public static void Attach(BGManager manager)
     {
         // Stop reloads the scene; the next play request brings the settings again.
-        Fill = false;
+        Fill = Green = false;
         Current = manager.gameObject.AddComponent<ViewerBackground>();
     }
 
@@ -75,6 +78,10 @@ public sealed class ViewerBackground : MonoBehaviour
         Fill = fill;
         Current.Refresh();
     }
+
+    // A green outside can be removed in a video editor. Removing black also takes the black outline of the texts.
+    public static void SetGreen(bool green) { Green = green; }
+    public static bool IsGreen() { return Green && !Fill; }
 
     // Set by every request. Record mode and export always show the video.
     public static void SkipVideo(bool skip) { Skip = skip; }
@@ -214,6 +221,17 @@ public sealed class ViewerBackground : MonoBehaviour
         properties = new MaterialPropertyBlock();
         Transform info = GameObject.Find("CanvasInfo").transform;
         panels = info.GetComponentsInChildren<RawImage>();
+        ringMaterial = ring.sharedMaterial;
+        // The ring is a black picture, which no color can tint. The shader of the texts only uses its shape.
+        greenMaterial = new Material(info.GetComponentInChildren<Text>().font.material.shader);
+        // On the layer of the black ring, so a firework can show in front of them and the texts stay in front of it.
+        foreach (RawImage panel in panels)
+        {
+            Canvas canvas = panel.gameObject.AddComponent<Canvas>();
+            canvas.overrideSorting = true;
+            canvas.sortingLayerID = ring.sortingLayerID;
+            canvas.sortingOrder = ring.sortingOrder;
+        }
         foreach (string name in new[] { "ObjectRate", "ObjectCount", "TimeText", "TimeText (1)" })
         {
             RoundOutline outline = info.Find(name).gameObject.AddComponent<RoundOutline>();
@@ -336,6 +354,10 @@ public sealed class ViewerBackground : MonoBehaviour
     {
         if (scrubbed != null) ShowScrubbed();
         HoldVideo();
+        bool green = IsGreen();
+        ring.sharedMaterial = green ? greenMaterial : ringMaterial;
+        ring.color = green ? Color.green : Color.white;
+        foreach (RawImage panel in panels) panel.color = green ? Color.green : Color.black;
         // The video placeholder is light gray until the first frame arrives.
         background.color = ShowsVideo() ? video.frame < 0 ? Color.black : Color.white : Color.Lerp(Color.white, Color.black, shade);
         // As soon as a video is ready, its empty, see-through picture replaces the cover.

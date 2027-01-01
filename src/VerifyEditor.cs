@@ -557,6 +557,9 @@ internal static class VerifyEditor
             Func<int,IEnumerable<string>> shapes = from => new[] { new { Shape="-",Steps="23456" }, new { Shape="<",Steps="01234567" }, new { Shape=">",Steps="01234567" }, new { Shape="^",Steps="123567" }, new { Shape="v",Steps="123567" }, new { Shape="p",Steps="01234567" }, new { Shape="q",Steps="01234567" }, new { Shape="pp",Steps="01234567" }, new { Shape="qq",Steps="01234567" }, new { Shape="s",Steps="4" }, new { Shape="z",Steps="4" }, new { Shape="w",Steps="4" }, new { Shape="V" + button(from,2),Steps="4567" }, new { Shape="V" + button(from,6),Steps="1234" } }.SelectMany(shape => shape.Steps.Select(steps => from + shape.Shape + button(from,steps - '0') + "[4:1]"));
             WriteChart(patched,Path.Combine(Path.GetDirectoryName(args[2]),"sensors"),shapes(1).Zip(shapes(6),(one,six) => one + "/" + six).ToArray());
             WriteChart(patched,Path.Combine(Path.GetDirectoryName(args[2]),"presses"),new[] {"1","2h[4:1]","B3","Ch[4:1]","1m","1h[4:1]m","B1m","Ch[4:1]m","1m-5[4:1]m","E2/D3","1-5[4:1]m","1m-5[4:1]"});
+            // Alone, two at once, two that overlap by 0.3 and by a few milliseconds, holds, areas at the edge, and mines. The slide sets off the last one.
+            WriteChart(patched,Path.Combine(Path.GetDirectoryName(args[2]),"fireworks"),new[] {"Cf","B1f/B5f","B2f","B6f","Chf[4:1]","A3f","D7f","Cmf","E3f","E7f","Cbf","1-5[4:1]","Cmf"},
+                new[] {2,4,6,6.6,9,12,14,16,18,18.89,20,22,22.77});
             // The player sets off the mines at 3.5, 6.77, 9 and 13. The wifi and the chain at the end are avoided.
             WriteChart(patched,Path.Combine(Path.GetDirectoryName(args[2]),"mines"),new[] {"1m","2h[2:1]","2m","3","3m","1-5[4:1]","Cm","4m/B7m","6h[2:1]m","6","1-5[4:1]m","2-6[4:1]/2-6[4:1]m","Ch[4:1]m","7bm","8b","1m-5m[4:1]","3mw7[4:1]m","5/1m-3-5[2:1]m"},
                 new[] {2,3,3.5,5,5.08,6,6.77,8,9,9.5,11,13,15,16,17,18,19,20});

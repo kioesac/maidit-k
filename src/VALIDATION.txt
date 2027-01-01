@@ -1,4 +1,4 @@
-maidit-k v1.0.5 - validation
+maidit-k v1.0.6 - validation
 Validated against the supplied Majdata v4.3.1 build.
 
 Original archive SHA-256:
@@ -44,7 +44,7 @@ Original archive SHA-256:
   - The sound of an export is the same as when every sample is added on
     its own.
 
-229738 mine shortcut and wording checks passed:
+229774 mine shortcut and wording checks passed:
   - Every note form turns into a mine and back without other changes.
   - Every message has English, Chinese, and Japanese wording.
 
@@ -63,10 +63,10 @@ Original archive SHA-256:
   - Outside these checks, a copy of the app updated itself from a local
     stand-in for GitHub and opened again.
 
-154 real editor UI checks passed:
+174 real editor UI checks passed:
   - The actual editor starts and handles an empty-window resize.
   - The renamed maidit-k.exe launcher loads the editor and resources.
-  - The maidit-k v1.0.5 title is retained at startup and with all three
+  - The maidit-k v1.0.6 title is retained at startup and with all three
     normal/mine/mixed chart fixtures open.
   - Normal, mine-only, and mixed chart folders open with generated OGG
     audio using the editor's real initFromFile path.
@@ -78,11 +78,17 @@ Original archive SHA-256:
     spans appear on their own rows, with no extra destination span.
   - Mine chain spans use the purple mine marker color, #B46BFF.
   - The settings window shows both background dims, the window fill,
-    the recording-only video option, the sensor option, and the mine
-    option in English, Chinese, and Japanese, and saves them. Invalid
-    text keeps the old value, and old settings files still load.
+    the green outside, the recording-only video option, the sensor
+    option, and the mine option in English, Chinese, and Japanese, and
+    saves them. Invalid text keeps the old value, and old settings files
+    still load.
   - The export window takes seconds or minutes and seconds, refuses a
-    wrong part, and sends the part to the viewer only once.
+    wrong part, and sends the part to the viewer only once. It saves the
+    size and the frame rate, and sends them too.
+  - The progress window shows that the sound is mixed, the percent, and
+    the time left. Cancel works while the sound is mixed and while the
+    video is made. An error of the sound is passed on. After each of
+    these the editor can play again.
   - The request sent to the viewer carries the new settings.
   - Scrolling sends the newest position to a stand-in viewer, and a slow
     viewer does not slow down the editor.
@@ -97,7 +103,7 @@ Original archive SHA-256:
   - The remembered chart text, cursor place, and line number are right
     after typing, clicking, a new line, and undo.
 
-About 136000 Unity player integration checks passed with Direct3D 11
+About 4228000 Unity player integration checks passed with Direct3D 11
 enabled (some run once per frame, so the number varies):
   - All mine objects load and use mine sprites and guides.
   - Mine taps, forced stars, slide heads, and holds use the existing hit
@@ -167,15 +173,26 @@ enabled (some run once per frame, so the number varies):
   - A paused viewer rests, and scrolling or playing wakes it. It does
     not rest while a held note glows.
   - Stop works when it arrives while a play is still loading.
+  - Fireworks start and end on time, in a play and after a jump. One on
+    its own is 1.5 times bigger, and it shows outside the circle.
+  - With the green outside on, everything outside the circle is pure green
+    except the texts and their black outline, and the inside stays the
+    same. It changes nothing while the background fills the window.
+  - An export has the chosen size and frame rate, tells how far it is,
+    and leaves only the older video when it is cancelled.
   - No exceptions were logged during the final run.
 
-Video export, checked by hand with real charts, because the hidden test
-player cannot record:
+Video export, checked by hand with real charts:
   - A part from 0:10 to 0:20 has 600 pictures, and each shows its exact
     time. Its sound matches the same part of the whole export.
   - A part of a chart with a background video shows the right place of
     that video.
-  - The pictures of a whole export match an export of v1.0.3.
+  - 720p and 1080p from a 1280x720 window, with 60 and 30 fps, have the
+    right size and number of pictures. The texts keep their places.
+  - The size of the viewer with 60 fps gives the same pictures as v1.0.5,
+    and the same sound, also when the window changes during the export.
+  - When another program has out.mp4 open, the new video stays next to it
+    as out.tmp.mp4.
   - Stop during an export ends the encoder, and the next export works.
   - Two exports in a row show the video in the same folder window.
 

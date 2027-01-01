@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The window before a video export, which can also export only a part of the song.
+// The window before a video export: which part of the song, and the size and frame rate of the video.
 using System;
 using System.Globalization;
 using System.Reflection;
@@ -37,15 +37,25 @@ public static class MajdataExportRange
         return hasEnd && !(to > from) ? MajdataText.Get("ExportEndWrong") : null;
     }
 
-    private static TextBox AddRow(Panel panel, string label)
+    private static T AddRow<T>(Panel panel, string label, T box) where T : Control
     {
-        TextBox box = new TextBox { Width = 90, VerticalContentAlignment = VerticalAlignment.Center };
+        box.VerticalContentAlignment = VerticalAlignment.Center;
         StackPanel row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
-        row.Children.Add(new Label { Content = MajdataText.Get(label), Width = 90, Padding = new Thickness(0, 3, 0, 3), Target = box });
+        row.Children.Add(new Label { Content = MajdataText.Get(label), Width = 100, Padding = new Thickness(0, 3, 0, 3), Target = box });
         row.Children.Add(box);
         panel.Children.Add(row);
         return box;
     }
+
+    // A list of numbers and their names, which starts with the number of the last export.
+    private static ComboBox AddChoice(Panel panel, string label, object setting, string field, int[] numbers, params string[] names)
+    {
+        ComboBox box = AddRow(panel, label, new ComboBox { Width = 150, ItemsSource = names, Tag = numbers });
+        box.SelectedIndex = Math.Max(0, Array.IndexOf(numbers, (int)setting.GetType().GetField(field).GetValue(setting)));
+        return box;
+    }
+
+    private static void Keep(ComboBox box, object setting, string field) { setting.GetType().GetField(field).SetValue(setting, ((int[])box.Tag)[box.SelectedIndex]); }
 
     // False means that the export was cancelled.
     public static bool Ask(Window editor)
@@ -59,11 +69,12 @@ public static class MajdataExportRange
         double length = Bass.BASS_ChannelBytes2Seconds(music, Bass.BASS_ChannelGetLength(music));
 
         StackPanel panel = new StackPanel { Margin = new Thickness(16), MaxWidth = 380 };
-        // Its last line speaks of an OK button.
-        string note = text("AskRender").TrimEnd();
-        panel.Children.Add(new TextBlock { Text = note.Substring(0, note.LastIndexOf('\n')).TrimEnd(), TextWrapping = TextWrapping.Wrap });
-        TextBox start = AddRow(panel, "ExportStart"), end = AddRow(panel, "ExportEnd");
+        panel.Children.Add(new TextBlock { Text = MajdataText.Get("ExportNote"), TextWrapping = TextWrapping.Wrap });
+        TextBox start = AddRow(panel, "ExportStart", new TextBox { Width = 90 }), end = AddRow(panel, "ExportEnd", new TextBox { Width = 90 });
         panel.Children.Add(new TextBlock { Text = MajdataText.Get("ExportHint"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), Opacity = 0.7 });
+        object setting = type.GetField("editorSetting", Any).GetValue(editor);
+        ComboBox size = AddChoice(panel, "ExportSize", setting, "exportHeight", new[] { 0, 720, 1080 }, MajdataText.Get("ExportSameSize"), "720p (1280x720)", "1080p (1920x1080)");
+        ComboBox rate = AddChoice(panel, "ExportRate", setting, "exportRate", new[] { 60, 30 }, "60 fps", "30 fps");
         TextBlock problem = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), Foreground = Brushes.Firebrick, Visibility = Visibility.Collapsed };
         panel.Children.Add(problem);
         Button export = new Button { Content = text("ExportVideo"), IsDefault = true, Padding = new Thickness(16, 2, 16, 2) };
@@ -83,6 +94,9 @@ public static class MajdataExportRange
             From = (float)from;
             // The end of the song means until the last note is over, as without an end time.
             To = to < length ? (float)to : 0;
+            Keep(size, setting, "exportHeight");
+            Keep(rate, setting, "exportRate");
+            type.GetMethod("SaveEditorSetting").Invoke(editor, null);
             window.DialogResult = true;
         };
         return window.ShowDialog() == true;

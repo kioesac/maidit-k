@@ -1,6 +1,6 @@
 param(
     [switch]$Graphics,
-    # The name of one group of graphics checks, to run it alone: touchslides, sensors or mines.
+    # The name of one group of graphics checks, to run it alone: touchslides, sensors, mines, fireworks, export or green.
     [string]$Only = '',
     [string]$AppDirectory = (Split-Path -Parent $PSScriptRoot),
     [string]$ToolsDirectory = "$env:LOCALAPPDATA\maidit-k\tools"
@@ -119,6 +119,9 @@ if ($Graphics) {
     & $ffmpeg -v error -y -f lavfi -i "nullsrc=s=600x800:d=1,format=gray,$ramps" -frames:v 1 (Join-Path $probeDirectory 'image\bg.png')
     if ($LASTEXITCODE -ne 0) { throw 'Test image could not be made.' }
     Copy-Item -LiteralPath (Join-Path $probeDirectory 'video\pv.mp4'),(Join-Path $probeDirectory 'image\bg.png') -Destination (Join-Path $probeDirectory 'both') -Force
+    Copy-Item -LiteralPath (Join-Path $probeDirectory 'image\bg.png') -Destination (Join-Path $probeDirectory 'fireworks') -Force
+    & $ffmpeg -v error -y -f lavfi -i 'anullsrc=r=44100:cl=stereo' -t 40 (Join-Path $probeDirectory 'fireworks\out.wav')
+    if ($LASTEXITCODE -ne 0) { throw 'Test sound could not be made.' }
 }
 $env:MAJDATA_MINE_VERIFY_DIR = $probeDirectory
 $env:MAJDATA_MINE_ONLY = $Only

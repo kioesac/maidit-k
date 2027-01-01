@@ -1,5 +1,31 @@
 maidit-k - update log
 
+v1.0.6 - New Fireworks & Export Options
+
+New
+  - Size and frame rate for the video export. Export Video offers the size
+    of the viewer, 720p, or 1080p, and 60 or 30 fps. maidit-k remembers
+    the last choice.
+  - A window shows the progress of an export and the time left. Its Cancel
+    button stops the export.
+  - "Green outside (chroma key)" setting. The area outside the circle is
+    green instead of black. Removing the green in a video editor keeps
+    the black outline of the texts. Fireworks stay inside the circle then.
+    This is off by default.
+
+Changed
+  - Touch fireworks are a small colored burst instead of a flash over the
+    whole screen. A burst on its own is 1.5 times bigger than bursts that
+    overlap. Bursts can reach past the circle. Two at the same time both
+    show.
+  - The old out.mp4 stays until the new video is finished. A cancelled
+    export leaves no file behind.
+  - An export also works when the width or height of the viewer window is
+    an odd number. Changing the window size during an export is fine too.
+
+Fixed
+  - The editor no longer freezes at the start of an export.
+
 v1.0.5 - Autoplay Avoids Mines & Mine Check
 
 New
